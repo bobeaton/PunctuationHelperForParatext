@@ -1,0 +1,121 @@
+"""Tests on a small made-up Paratext project (tests/fixture/TST). No model is needed.
+
+    python -m pytest tests
+"""
+import csv
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from punctuation.apply import run as apply_run
+from punctuation.config import book_entries, load_config, parse_chapters
+from punctuation.pages import display_pieces, run as pages_run
+from punctuation.text import Marks, chapter_items
+from punctuation.usfm import Project, chapter_spans
+
+FIX = Path(__file__).parent / "fixture" / "TST"
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    proj = tmp_path / "TST"
+    shutil.copytree(FIX, proj)
+    c = {"project": str(proj), "training": {"MAT": "all"}, "work_dir": "work",
+         "marks": {"sentence": "।.!", "question": "?", "comma": ",", "other": ";:"},
+         "insert": {"sentence": ".", "question": "?", "comma": ","}}
+    p = tmp_path / "tst.json"
+    p.write_text(json.dumps(c), encoding="utf-8")
+    return load_config(p)
+
+
+def words(cfg, book, ch):
+    text, _ = Project(cfg["project"]).read(book)
+    return text, chapter_items(text, chapter_spans(text)[ch], Marks(cfg), book, ch)
+
+
+def test_config_ranges():
+    assert parse_chapters("all") is None
+    assert parse_chapters("1-3,7") == {1, 2, 3, 7}
+    assert book_entries({"gen": "1-2", "XXA": {"chapters": "5", "repeat": 3}}) == [("GEN", {1, 2}, 1), ("XXA", {5}, 3)]
+
+
+def test_books_found_by_settings_naming(cfg):
+    assert set(Project(cfg["project"]).books()) == {"MAT", "MRK"}
+
+
+def test_words_skip_notes_headings_markers(cfg):
+    text, items = words(cfg, "MAT", 1)
+    ws = [it["word"] for it in items]
+    assert "heading" not in ws and "note" not in ws and "Somewhere" not in ws and "Narrator" not in ws
+    assert "lemma" not in " ".join(ws) and "water" not in ws
+    assert ws[:4] == ["The", "traveller", "walked", "along"]
+    by = {it["word"]: it for it in items}
+    assert by["road"]["label4"] == 1 and by["hot"]["label4"] == 2 and by["tree"]["label4"] == 0
+    assert by["hear"]["label4"] == 3
+    assert by["wide"]["label4"] == 1                 # "wide ," -- punctuation after a space belongs to the word
+    assert by["deep"]["label4"] == 2                 # danda counts as a sentence end in this config
+    assert by["river"]["label4"] == 0                # \w river|lemma="..."\w*: attributes are not text
+    assert by["here"]["label4"] == -100              # closing quote only: not learned
+    assert by["me"]["label4"] == 0 and by["now"]["label4"] == 2   # the footnote between them is not text
+    # verse labels and last-word flags
+    assert {it["key"][2] for it in items} == {"1", "2", "3", "4", "5"}
+    assert [it["word"] for it in items if it["vend"]] == ["tree", "on", "hear", "deep", "slept"]
+
+
+def test_apply_changes_only_marks(cfg, tmp_path):
+    text, items = words(cfg, "MAT", 1)
+    sug = cfg.suggestions_file("MAT")
+    sug.parent.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for w, mark in (("tree", "sentence"), ("road", "none"), ("me", ","), ("deep", "?"), ("wide", "none")):
+        it = next(i for i in items if i["word"] == w)
+        rows.append(dict(book="MAT", chapter=1, verse=it["key"][2], idx=it["key"][3], word=w, current="", suggested=mark,
+                         prob=0.9, level="certain", source="test", reason="", context=""))
+    with open(sug, "w", newline="", encoding="utf-8-sig") as f:
+        wr = csv.DictWriter(f, fieldnames=list(rows[0]))
+        wr.writeheader()
+        wr.writerows(rows)
+    path = Project(cfg["project"]).path("MAT")
+    before = path.read_bytes()
+    assert apply_run(cfg, "MAT", check_running=False, log=lambda *a: None) == 5
+    after = path.read_bytes()
+    assert after.count(b"\r\n") == before.count(b"\r\n") and not after.startswith(b"\xef\xbb\xbf")
+    t = after.decode("utf-8")
+    assert "along the road and the sun" in t
+    assert "under a tree.\r\n" in t
+    assert r"Friends, listen to me,\f + \fr 1:3 \ft A note, with commas. \f* now." in t
+    assert "was wide and deep?" in t
+    assert list((cfg.work / "backups").iterdir())
+
+
+def test_apply_refuses_when_text_changed(cfg):
+    sug = cfg.suggestions_file("MAT")
+    sug.parent.mkdir(parents=True, exist_ok=True)
+    sug.write_text("book,chapter,verse,idx,word,current,suggested,prob,level,source,reason,context\n"
+                   "MAT,1,1,0,Something,none,\",\",0.9,certain,x,,\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        apply_run(cfg, "MAT", check_running=False, log=lambda *a: None)
+
+
+def test_display_pieces():
+    p = display_pieces("\r\n\\p\r\n\\v 4 \\qt1-s |Narrator\\* ")
+    assert {"p": 1} in p and {"v": "4"} in p and {"spk": "Narrator"} in p
+    assert display_pieces("\\f + \\ft hidden\\f* x") == [{"t": " x"}]
+
+
+def test_pages_and_app_js(cfg, tmp_path):
+    out = tmp_path / "pages"
+    pages_run(cfg, "MAT", out=out, log=lambda *a: None)
+    assert (out / "1.html").exists() and (out / "2.html").exists() and (out / "index.html").exists()
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    text, _ = Project(cfg["project"]).read("MAT")
+    sfm = tmp_path / "book.sfm"
+    sfm.write_text(text, encoding="utf-8", newline="")
+    r = subprocess.run([node, str(Path(__file__).parent / "helper_test.js"), str(out), str(sfm)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "0 failures" in r.stdout, r.stdout

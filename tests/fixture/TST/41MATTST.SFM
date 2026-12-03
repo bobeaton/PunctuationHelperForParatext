@@ -1,0 +1,16 @@
+\id MAT Test project, made-up text
+\h Test
+\mt1 A Test Book
+\c 1
+\s1 The first heading, with a comma.
+\p
+\v 1 The traveller walked along the road, and the sun was hot. He sat down under a tree
+\v 2 and he said to himself “I will rest here” before going on.
+\v 3 Friends, listen to me\f + \fr 1:3 \ft A note, with commas. \f* now. Do you hear?
+\p
+\v 4 \qt1-s |Narrator\* The \w river|lemma="river water"\w* was wide , and deep ।
+\v 5 Then they went home\x - \xo 1:5 \xt Somewhere 2:3.\x* and slept.\qt1-e\*
+\c 2
+\p
+\v 1 Morning came and the birds sang, the people woke up
+\v 2 Who is there? asked the man.

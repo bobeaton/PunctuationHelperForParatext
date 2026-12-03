@@ -1,0 +1,26 @@
+{
+  "project": "C:/My Paratext 9 Projects/ABC",
+  "training": {
+    "GEN": "all",
+    "EXO": "1-20",
+    "RUT": "all",
+    "MAT": "all", "MRK": "all", "LUK": "all", "JHN": "all", "ACT": "all",
+    "XXA": {"chapters": "1-12", "repeat": 3}
+  },
+  "evaluate": null,
+  "base_model": "ai4bharat/IndicBERTv2-MLM-only",
+  "marks": {"sentence": "।॥!.", "question": "?", "comma": ",", "other": ";:"},
+  "insert": {"sentence": "।", "question": "?", "comma": ","},
+  "word_punctuation": ",।?!;:.\"“”‘’()॥–—",
+  "ignore_chars": "\u200d",
+  "precision": {"certain": 0.85, "review": 0.5},
+  "comma": {"review_min_prob": 0.30, "remove_review_below": 0.10, "remove_certain_below": 0.02},
+  "rules": [
+    {"type": "comma_after", "words": ["brothers", "friends"], "reason": "comma after a vocative"},
+    {"type": "no_comma_before", "words": ["that"], "unless_after": ["brothers", "friends"],
+     "reason": "no comma before 'that'"}
+  ],
+  "training_params": {"epochs": 2, "lr": 3e-5, "batch_size": 16, "folds": 5},
+  "work_dir": "work-ABC",
+  "contact": "your name"
+}

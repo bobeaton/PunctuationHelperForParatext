@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="doi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Punctuation Helper – {{PROJECT}} {{BOOK}}</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="index">
+<h1>Punctuation Helper – {{PROJECT}} {{BOOK}}</h1>
+<p>Each page shows one chapter with the punctuation changes marked. Every change is already in the text:
+   you only need to click the ones you want to undo, then Save. Close the chapter in Paratext first.</p>
+<table>
+  <thead><tr><th>Chapter</th><th>Title</th><th>Changes</th><th>Suggestions</th><th>Saved here</th></tr></thead>
+  <tbody>
+{{ROWS}}
+  </tbody>
+</table>
+<script>
+for (const tr of document.querySelectorAll("tr[data-ch]")) {
+  try {
+    const t = localStorage.getItem("punctHelper:{{PROJECT}}:{{BOOK}}:" + tr.dataset.ch);
+    if (t) tr.querySelector(".status").textContent = "✔ " + new Date(t).toLocaleString();
+  } catch (e) { /* storage unavailable: no status */ }
+}
+</script>
+</body>
+</html>

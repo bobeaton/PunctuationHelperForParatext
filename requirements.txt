@@ -1,0 +1,6 @@
+numpy
+scikit-learn
+transformers>=4.40
+# torch: install the build for your machine first (https://pytorch.org)
+torch
+pytest

@@ -1,0 +1,94 @@
+"""Training data from the project's books, cross-validation and final training of both models.
+
+  cv:    for each fold, train on the training chapters minus the fold's evaluation chapters and predict
+         those -> work/cv_<task>.csv (resumable: folds already in the file are skipped)
+  final: train on all training chapters -> work/models/<task>
+"""
+import csv
+
+import torch
+
+from . import model as M
+from .config import book_entries
+from .text import Marks, chapter_items, comma_input
+from .usfm import Project, chapter_spans
+
+
+def collect(cfg, entries):
+    """[(book, chapters, repeat)] -> {(book, ch): (items, repeat)}"""
+    proj = Project(cfg["project"])
+    marks = Marks(cfg)
+    out = {}
+    for book, chs, rep in entries:
+        text, _ = proj.read(book)
+        for ch, span in chapter_spans(text).items():
+            if chs is None or ch in chs:
+                items = chapter_items(text, span, marks, book, ch)
+                if items:
+                    out[(book, ch)] = (items, rep)
+    return out
+
+
+def stream(task, items, marks):
+    if task == "sentence":
+        return [it["bare"] for it in items], [it["label4"] for it in items], [it["key"] for it in items]
+    return [comma_input(it, marks) for it in items], [it["labelc"] for it in items], [it["key"] for it in items]
+
+
+def run(cfg, task, mode, folds=None, max_steps=None):
+    marks = Marks(cfg)
+    tp = cfg["training_params"]
+    data = collect(cfg, book_entries(cfg["training"]))
+    if not data:
+        raise SystemExit("No training text: check 'training' in the config")
+    nwords = sum(len(it) for it, _ in data.values())
+    print(f"{task}: {len(data)} training chapters, {nwords} words, base model {cfg['base_model']}", flush=True)
+    kw = dict(epochs=tp["epochs"], lr=tp["lr"], bs=tp["batch_size"], max_steps=max_steps,
+              log=lambda s: print(s, flush=True))
+    if mode == "final":
+        streams = [(*stream(task, it, marks), rep) for it, rep in data.values()]
+        tok, model = M.train(task, cfg["base_model"], streams, marks.end, **kw)
+        out = cfg.model_dir(task)
+        out.mkdir(parents=True, exist_ok=True)
+        model.save_pretrained(out)
+        tok.save_pretrained(out)
+        print(f"saved {out}")
+        return
+    ev = collect(cfg, book_entries(cfg["evaluate"])) if cfg["evaluate"] else data
+    chapters = sorted(ev)
+    nf = tp["folds"]
+    fold_of = {c: i % nf for i, c in enumerate(chapters)}
+    path = cfg.cv_file(task)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = list(csv.DictReader(open(path, encoding="utf-8-sig"))) if path.exists() else []
+    done = {(r["book"], int(r["chapter"])) for r in rows}
+    for fo in (folds if folds is not None else range(nf)):
+        test = [c for c in chapters if fold_of[c] == fo]
+        if test and all(c in done for c in test):
+            print(f"fold {fo} already done")
+            continue
+        print(f"fold {fo}: {len(test)} test chapters", flush=True)
+        streams = [(*stream(task, it, marks), rep) for c, (it, rep) in data.items() if c not in set(test)]
+        tok, model = M.train(task, cfg["base_model"], streams, marks.end, **kw)
+        test_streams = [stream(task, ev[c][0], marks) for c in test]
+        pred = M.predict(task, tok, model, test_streams, marks.end)
+        for c in test:
+            for it in ev[c][0]:
+                k = it["key"]
+                if k not in pred:
+                    continue
+                r = dict(book=k[0], chapter=k[1], verse=k[2], idx=k[3], vend=it["vend"],
+                         label=it["label4"] if task == "sentence" else it["labelc"])
+                if task == "sentence":
+                    r.update({f"l{j}": round(float(pred[k][j]), 4) for j in range(4)})
+                else:
+                    r["logit"] = round(pred[k], 4)
+                rows.append(r)
+        with open(path, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.DictWriter(f, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+        del model
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    print(f"-> {path}")

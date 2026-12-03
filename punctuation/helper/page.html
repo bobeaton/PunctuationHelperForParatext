@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="doi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{BOOK}} {{CH}} – Punctuation Helper</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="bar">
+  <div class="row">
+    <strong id="title">{{BOOK}} {{CH}}</strong>
+    <span id="counts"></span>
+    <span class="spacer"></span>
+    <label><input type="checkbox" id="showSug" checked> Show suggestions</label>
+    <a id="prev" href="#">◀ Previous</a>
+    <a href="index.html">All chapters</a>
+    <a id="next" href="#">Next ▶</a>
+    <button id="save" disabled>Save</button>
+  </div>
+  <div class="row legend"></div>  <!-- filled in by app.js -->
+  <div id="status" class="row"></div>
+</header>
+
+<div id="gate" class="modal">
+  <div class="box">
+    <h2>Before you start</h2>
+    <p>Close <b>{{BOOK}} {{CH}}</b> in Paratext (or close Paratext), so that Paratext does not
+       overwrite what you save here.</p>
+    <p>The first time, Edge asks you to choose the <b>{{PROJECT}} project folder</b>
+       (<code>My Paratext 9 Projects\{{PROJECT}}</code>) and to allow this page to edit files there.</p>
+    <button id="go">Continue</button>
+    <p id="gateMsg" class="err"></p>
+  </div>
+</div>
+
+<main id="text" class="locked"></main>
+<div id="menu" class="menu" hidden></div>
+
+<script>const DATA = {{DATA}};</script>
+<script src="app.js"></script>
+</body>
+</html>
