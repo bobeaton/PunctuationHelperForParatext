@@ -157,6 +157,33 @@ What the translator does:
 
 `NN.html#preview` shows a page read-only, without file access.
 
+## 6. Export the models for C# (for the coming Paratext plugin)
+
+```
+python -m punctuation export --config myproject.json
+```
+
+This writes `work/onnx/sentence` and `work/onnx/comma`. Each folder holds `model.onnx`, `vocab.txt` and
+`model.json`, about 230 MB in all. Two things make the models smaller:
+
+- **A smaller vocabulary.** It keeps only the tokens that can occur in the project's script, e.g. 43,000 of
+  IndicBERTv2's 250,000 for Devanagari.
+- **Weights stored as 16-bit numbers.** The models still compute in 32-bit.
+
+The library in `csharp/PunctuationModels` runs them with ONNX Runtime on the CPU. It targets .NET Standard
+2.0, so it works in a Paratext 9 plugin (.NET Framework 4.8).
+
+`csharp/OnnxCheck` checks that the C# results match Python's on a few chapters (`work/onnx/test_case.json`):
+
+```
+dotnet build csharp/OnnxCheck -c Release
+csharp/OnnxCheck/bin/Release/net48/OnnxCheck.exe work/onnx --threads 4
+```
+
+On a Dogri project, the C# logits were within 0.01 of Python's and no decision changed. With 4 threads,
+a 1,000-word chapter took about 2 s for the sentence model and 1 s for the comma model. Each loaded model
+uses about 0.9 GB of memory.
+
 ---
 
 ## Tests
@@ -173,8 +200,8 @@ including verse editing.
 
 1. **Paratext plugin** (C#, like SIL's SpellFixer plugin): "Check current chapter" / "Check from current
    verse", one suggestion at a time with Yes / No / Cancel, an option to include the less certain
-   suggestions, and highlighting in the text. The models would run inside Paratext on the CPU (ONNX Runtime),
-   so translators need no Python.
+   suggestions, and highlighting in the text. The models run inside Paratext on the CPU (ONNX Runtime,
+   see [step 6](#6-export-the-models-for-c-for-the-coming-paratext-plugin)), so translators need no Python.
 2. A setup screen for choosing the project and training books, instead of editing JSON.
 
 ## License
