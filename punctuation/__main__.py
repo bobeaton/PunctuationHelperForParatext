@@ -47,9 +47,18 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--orig", help="pages: older copy of the book file; differences are shown as automatic changes")
     ap.add_argument("--out", help="pages: output folder")
+    ap.add_argument("--base-model", help="override the config's base_model (e.g. to compare models)")
+    ap.add_argument("--work-dir", help="override the config's work_dir")
+    ap.add_argument("--trust-remote-code", action="store_true", help="allow the base model's own code (IndicBERT v3)")
     a = ap.parse_args(argv)
     from .config import load_config
     cfg = load_config(a.config)
+    if a.base_model:
+        cfg["base_model"] = a.base_model
+    if a.trust_remote_code:
+        cfg["trust_remote_code"] = True
+    if a.work_dir:
+        cfg["work_dir"] = str(__import__("pathlib").Path(a.work_dir).resolve())
     need_book = a.command in ("suggest", "apply", "pages")
     if need_book and not a.book:
         ap.error(f"{a.command} needs --book")

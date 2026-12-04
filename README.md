@@ -21,6 +21,11 @@ A Paratext plugin that goes through the suggestions one at a time (Yes / No / Ca
 > covers 23 Indian languages. Any Hugging Face model that supports token classification can be named in
 > the settings instead (for example `xlm-roberta-base` for ~100 languages, or Glot500 for ~500). Only
 > IndicBERTv2 has been tested so far.
+>
+> IndicBERT v3 (`ai4bharat/IndicBERT-v3-270M`) also works: set `"base_model"` to it and
+> `"trust_remote_code": true`. In cross-validation on one Dogri project it was no more accurate than v2
+> (68% vs 69% of commas found at 85% precision; fewer sentence ends inside verses found), about 1.7x
+> slower on a CPU, and nearly filled an 8 GB GPU while training, so v2 stays the default.
 
 ---
 
@@ -171,7 +176,6 @@ including verse editing.
    suggestions, and highlighting in the text. The models would run inside Paratext on the CPU (ONNX Runtime),
    so translators need no Python.
 2. A setup screen for choosing the project and training books, instead of editing JSON.
-3. Comparing IndicBERT v3 and other base models.
 
 ## License
 

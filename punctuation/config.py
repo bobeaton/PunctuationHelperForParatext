@@ -14,6 +14,8 @@ DEFAULTS = {
     "evaluate": None,
     # Hugging Face model to fine-tune (IndicBERTv2 covers 23 Indian languages)
     "base_model": "ai4bharat/IndicBERTv2-MLM-only",
+    # some base models (e.g. IndicBERT v3) ship their own model code; it only runs when this is true
+    "trust_remote_code": False,
     # punctuation classes the models learn. A word is followed by: nothing / a comma / a sentence end /
     # a question mark. "other" marks (; :) are left alone and not learned.
     "marks": {"sentence": "।॥!.", "question": "?", "comma": ",", "other": ";:"},

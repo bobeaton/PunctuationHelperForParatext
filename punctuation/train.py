@@ -5,6 +5,7 @@
   final: train on all training chapters -> work/models/<task>
 """
 import csv
+import gc
 
 import torch
 
@@ -44,7 +45,7 @@ def run(cfg, task, mode, folds=None, max_steps=None):
     nwords = sum(len(it) for it, _ in data.values())
     print(f"{task}: {len(data)} training chapters, {nwords} words, base model {cfg['base_model']}", flush=True)
     kw = dict(epochs=tp["epochs"], lr=tp["lr"], bs=tp["batch_size"], max_steps=max_steps,
-              log=lambda s: print(s, flush=True))
+              log=lambda s: print(s, flush=True), trust_remote_code=cfg["trust_remote_code"])
     if mode == "final":
         streams = [(*stream(task, it, marks), rep) for it, rep in data.values()]
         tok, model = M.train(task, cfg["base_model"], streams, marks.end, **kw)
@@ -88,7 +89,12 @@ def run(cfg, task, mode, folds=None, max_steps=None):
             w = csv.DictWriter(f, fieldnames=list(rows[0]))
             w.writeheader()
             w.writerows(rows)
-        del model
+        # free this fold's model before the next one; model code can hold reference cycles that only the
+        # garbage collector releases (without this IndicBERT v3 ran out of GPU memory in fold 2)
+        del model, tok, pred
+        gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
+            log_mem = torch.cuda.memory_allocated() / 2**20
+            print(f"  GPU memory still allocated after fold {fo}: {log_mem:.0f} MB", flush=True)
     print(f"-> {path}")

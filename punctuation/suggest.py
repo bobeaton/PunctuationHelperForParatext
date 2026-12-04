@@ -62,8 +62,8 @@ def run(cfg, book, chapters=None, out_path=None, log=print):
     spans = {c: s for c, s in chapter_spans(text).items() if chs is None or c in chs}
     items_by = {c: chapter_items(text, s, marks, book, c) for c, s in spans.items()}
     items_by = {c: v for c, v in items_by.items() if v}
-    tok1, m1 = M.load(cfg.model_dir("sentence"))
-    tok2, m2 = M.load(cfg.model_dir("comma"))
+    tok1, m1 = M.load(cfg.model_dir("sentence"), cfg["trust_remote_code"])
+    tok2, m2 = M.load(cfg.model_dir("comma"), cfg["trust_remote_code"])
     streams = [([it["bare"] for it in v], [it["label4"] for it in v], [it["key"] for it in v]) for v in items_by.values()]
     lg1 = M.predict("sentence", tok1, m1, streams, marks.end)
     rows = []

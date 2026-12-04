@@ -6,7 +6,10 @@
   comma:    comma / nothing after each word, from the text with its sentence punctuation but no commas.
             Windows are whole sentences packed up to 60 words.
 """
+import json
 import random
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import torch
@@ -67,8 +70,22 @@ def windows(task, stream, ends, train=False):
     return sentence_windows(words, labels, keys, ends)
 
 
+def _space_words(tok):
+    """Some tokenizers (e.g. Gemma's in IndicBERT v3) join pre-split words without a space; then each
+    word after the first gets a leading space, so the model sees the text as written."""
+    if not hasattr(tok, "_ph_space_words"):
+        joined = tok("क ख", add_special_tokens=False)["input_ids"]
+        split = tok(["क", "ख"], is_split_into_words=True, add_special_tokens=False)["input_ids"]
+        tok._ph_space_words = joined != split
+    return tok._ph_space_words
+
+
 def encode(tok, batch, max_len=320):
-    enc = tok([b[0] for b in batch], is_split_into_words=True, truncation=True, max_length=max_len,
+    tok.padding_side = "right"          # positions must start at 0 for every row (Gemma counts from the left)
+    words = [b[0] for b in batch]
+    if _space_words(tok):
+        words = [[w if i == 0 else " " + w for i, w in enumerate(ws)] for ws in words]
+    enc = tok(words, is_split_into_words=True, truncation=True, max_length=max_len,
               padding=True, return_tensors="pt")
     labels = torch.full(enc["input_ids"].shape, -100, dtype=torch.long)
     first = []   # (batch row, token position, word index) of each word's first sub-token
@@ -83,15 +100,50 @@ def encode(tok, batch, max_len=320):
     return enc, first
 
 
-def train(task, base_model, streams, ends, epochs=2, lr=3e-5, bs=16, seed=0, max_steps=None, log=print):
+class HeadOnEncoder(torch.nn.Module):
+    """A token-classification layer on a base model that has none of its own (e.g. IndicBERT v3, a
+    bidirectional Gemma 3 whose code only offers the plain model). Saved as head_model.json (which base
+    model) + head_model.pt (all weights)."""
+
+    def __init__(self, base_model, num_labels, trust_remote_code):
+        super().__init__()
+        from transformers import AutoModel
+        m = AutoModel.from_pretrained(base_model, trust_remote_code=trust_remote_code, dtype=torch.float32)
+        self.backbone = getattr(m, "model", m)      # a ...ForCausalLM wrapper -> its encoder
+        self.dropout = torch.nn.Dropout(0.1)
+        self.classifier = torch.nn.Linear(self.backbone.config.hidden_size, num_labels)
+        self.base_model, self.num_labels = base_model, num_labels
+
+    def forward(self, input_ids=None, attention_mask=None, **_):
+        h = self.backbone(input_ids=input_ids, attention_mask=attention_mask).last_hidden_state
+        return SimpleNamespace(logits=self.classifier(self.dropout(h)))
+
+    def save_pretrained(self, out):
+        out = Path(out)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "head_model.json").write_text(json.dumps({"base_model": self.base_model, "num_labels": self.num_labels}))
+        torch.save(self.state_dict(), out / "head_model.pt")
+
+
+def new_model(base_model, num_labels, trust_remote_code=False):
+    from transformers import AutoModelForTokenClassification
+    try:
+        return AutoModelForTokenClassification.from_pretrained(base_model, num_labels=num_labels,
+                                                               trust_remote_code=trust_remote_code)
+    except ValueError:      # no token-classification version of this model: put our own layer on top
+        return HeadOnEncoder(base_model, num_labels, trust_remote_code)
+
+
+def train(task, base_model, streams, ends, epochs=2, lr=3e-5, bs=16, seed=0, max_steps=None, log=print,
+          trust_remote_code=False):
     """streams: [(words, labels, keys, repeat)] -> (tokenizer, model)."""
-    from transformers import AutoModelForTokenClassification, AutoTokenizer, get_linear_schedule_with_warmup
+    from transformers import AutoTokenizer, get_linear_schedule_with_warmup
     random.seed(seed)
     torch.manual_seed(seed)
     dev = device()
     spec = TASKS[task]
-    tok = AutoTokenizer.from_pretrained(base_model)
-    model = AutoModelForTokenClassification.from_pretrained(base_model, num_labels=spec["num_labels"]).to(dev)
+    tok = AutoTokenizer.from_pretrained(base_model, trust_remote_code=trust_remote_code)
+    model = new_model(base_model, spec["num_labels"], trust_remote_code).to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
 
     def epoch_data():
@@ -155,8 +207,14 @@ def predict(task, tok, model, streams, ends, bs=32):
     return {k: np.asarray(v[1]) for k, v in best.items()}
 
 
-def load(path):
+def load(path, trust_remote_code=False):
     from transformers import AutoModelForTokenClassification, AutoTokenizer
-    tok = AutoTokenizer.from_pretrained(path)
-    model = AutoModelForTokenClassification.from_pretrained(path).to(device())
-    return tok, model
+    tok = AutoTokenizer.from_pretrained(path, trust_remote_code=trust_remote_code)
+    head = Path(path) / "head_model.json"
+    if head.exists():
+        info = json.loads(head.read_text())
+        model = HeadOnEncoder(info["base_model"], info["num_labels"], trust_remote_code)
+        model.load_state_dict(torch.load(Path(path) / "head_model.pt", map_location="cpu"))
+    else:
+        model = AutoModelForTokenClassification.from_pretrained(path, trust_remote_code=trust_remote_code)
+    return tok, model.to(device())
