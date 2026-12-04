@@ -14,8 +14,9 @@ What you get:
   suggestion in place, clicks to undo or accept, adds punctuation or quotation marks, fixes the text of a
   verse, and saves straight back into the Paratext project.
 
-A Paratext plugin that goes through the suggestions one at a time (Yes / No / Cancel) is planned; see
-[Roadmap](#roadmap).
+- **A Paratext plugin** (Tools > Punctuation Helper) goes through a chapter's suggestions one at a time
+  (Yes / No / Cancel) inside Paratext; see [step 7](#7-the-paratext-plugin). It runs the models itself, on the
+  CPU, so translators need no Python.
 
 > **Languages.** The default base model, [IndicBERTv2](https://huggingface.co/ai4bharat/IndicBERTv2-MLM-only),
 > covers 23 Indian languages. Any Hugging Face model that supports token classification can be named in
@@ -49,8 +50,22 @@ model found 69% of the translator's commas at 85% precision.
 
 ## Setup
 
-- Python 3.10 or later. Training needs an NVIDIA GPU (8 GB was enough); making suggestions runs fine on a
-  CPU (a few seconds per chapter).
+- Python 3.10 or later, and about 8 GB of memory.
+- **A GPU is optional.** Training is much faster with an NVIDIA GPU (8 GB was enough), but it also works on
+  an ordinary CPU, just slowly. Training time grows with the number of words of training text. Rough times for
+  everything (`cv` runs for both models, then the final models):
+
+  | training text | laptop NVIDIA GPU | CPU only |
+  |---|---|---|
+  | one Gospel (about 15,000 words) | under 10 minutes | about 1 hour |
+  | 330,000 words (the Dogri project) | about 1 hour | about 18 hours (leave it running overnight) |
+
+  The CPU times are estimates from measured training steps, not full runs. Making suggestions, and the
+  Paratext plugin, need no GPU (a few seconds per chapter).
+- **How much text?** The models learn from the project's own punctuated books, so there needs to be enough
+  carefully punctuated text. 330,000 words gave the accuracy below; less text gives fewer and weaker
+  suggestions. The `cv` step measures how well it works on your own text, so a small project can simply try
+  it and look at that number before relying on the suggestions.
 - Install PyTorch for your machine first (see [pytorch.org](https://pytorch.org/get-started/locally/)), then:
   ```
   pip install -r requirements.txt
@@ -157,32 +172,79 @@ What the translator does:
 
 `NN.html#preview` shows a page read-only, without file access.
 
-## 6. Export the models for C# (for the coming Paratext plugin)
+## 6. Export the models for the plugin
 
 ```
 python -m punctuation export --config myproject.json
 ```
 
-This writes `work/onnx/sentence` and `work/onnx/comma`. Each folder holds `model.onnx`, `vocab.txt` and
-`model.json`, about 230 MB in all. Two things make the models smaller:
+This writes `work/onnx`, the folder the plugin needs (about 460 MB):
+
+- `punctuation.json`: the project's marks, rules and calibration;
+- `sentence/` and `comma/`: each model (`model.onnx`), its vocabulary (`vocab.txt`) and `model.json`;
+- `test_case.json`: three chapters with Python's results, for the check below.
+
+Two things make the models smaller (227 MB each instead of 1,060 MB) without changing any result:
 
 - **A smaller vocabulary.** It keeps only the tokens that can occur in the project's script, e.g. 43,000 of
-  IndicBERTv2's 250,000 for Devanagari.
+  IndicBERTv2's 250,000 for Devanagari. A Telugu project would keep the Telugu ones. A word with a character
+  the project's text didn't have at export time can't be read; export again if that happens.
 - **Weights stored as 16-bit numbers.** The models still compute in 32-bit.
 
-The library in `csharp/PunctuationModels` runs them with ONNX Runtime on the CPU. It targets .NET Standard
-2.0, so it works in a Paratext 9 plugin (.NET Framework 4.8).
-
-`csharp/OnnxCheck` checks that the C# results match Python's on a few chapters (`work/onnx/test_case.json`):
+`csharp/PunctuationCore` is the C# version of reading the USFM, running the models, the rules and the
+suggestions, and making a change. `csharp/CoreCheck` checks it against Python:
 
 ```
-dotnet build csharp/OnnxCheck -c Release
-csharp/OnnxCheck/bin/Release/net48/OnnxCheck.exe work/onnx --threads 4
+dotnet build csharp/CoreCheck -c Release
+csharp/CoreCheck/bin/Release/net48/CoreCheck.exe work/onnx --threads 4
+csharp/CoreCheck/bin/Release/net48/CoreCheck.exe --words tests/fixture/csharp_words.json
 ```
 
-On a Dogri project, the C# logits were within 0.015 of Python's and no decision changed. With 4 threads,
-a 1,000-word chapter took about 2 s for the sentence model and 1 s for the comma model. Each loaded model
-uses about 0.9 GB of memory.
+On a Dogri project the words, all 44 suggestions on the three test chapters and the probabilities (within
+0.001) were the same as Python's. With 4 threads a 1,000-word chapter takes about 3.5 s. The two models use
+about 1.8 GB of memory while loaded.
+
+## 7. The Paratext plugin
+
+Build and install (Paratext 9.4 or later, 64-bit; the install needs administrator rights and Paratext closed):
+
+```
+dotnet build csharp/PunctuationHelperPlugin -c Release
+powershell -ExecutionPolicy Bypass -File csharp\install.ps1
+```
+
+This copies `csharp/PunctuationHelperPlugin/bin/Release/plugin` to
+`C:\Program Files\Paratext 9\plugins\PunctuationHelperForParatext`.
+
+The models only fit the project they were trained on, so the plugin looks for them in one place only: the
+project's own `local\PunctuationHelper` folder, e.g. `C:\My Paratext 9 Projects\ABC\local\PunctuationHelper`
+(Paratext doesn't send/receive `local`, so each computer needs its own copy). Put them there with:
+
+```
+python -m punctuation install --config myproject.json
+```
+
+On a computer without Python, copy the plugin folder and the `work/onnx` folder there and run
+`install.ps1 -Source <plugin folder> -Models <onnx folder> -Project ABC`.
+
+The menu items appear in every project (Paratext has no way for a plugin to show them only in some); in a
+project without models the Punctuation Helper just says so.
+
+In Paratext, open the project, then **Tools > Punctuation Helper...**. Its window stays in front of Paratext
+but you can go on working in Paratext while it's open:
+
+1. **Check Current Chapter for Punctuation**, or **Check from Current Verse** (afterwards it offers to go
+   on to the next chapter, so you can stop and continue later).
+2. For each suggestion, a window shows the verse: the mark that would go is struck out in red, the new mark
+   is green. **Yes** (Y) makes the change in Paratext, **No** (N) leaves it, **Cancel** stops.
+3. **Include less certain suggestions** also asks about the ones the helper pages show in purple.
+
+To see the place in the text window too, turn on **View > Highlight what Punctuation Helper is asking
+about** in the project's text window (once; Paratext remembers it).
+
+The answers are kept with the project (Paratext plugin data `decisions.json`, shared by Send/Receive).
+A suggestion answered No isn't asked again while the text there stays the same, and the answers are material
+for retraining.
 
 ---
 
@@ -198,11 +260,9 @@ including verse editing.
 
 ## Roadmap
 
-1. **Paratext plugin** (C#, like SIL's SpellFixer plugin): "Check current chapter" / "Check from current
-   verse", one suggestion at a time with Yes / No / Cancel, an option to include the less certain
-   suggestions, and highlighting in the text. The models run inside Paratext on the CPU (ONNX Runtime,
-   see [step 6](#6-export-the-models-for-c-for-the-coming-paratext-plugin)), so translators need no Python.
-2. A setup screen for choosing the project and training books, instead of editing JSON.
+1. A setup screen for choosing the project and training books, instead of editing JSON.
+2. Learning from the plugin's answers (`decisions.json`) and the helper pages' `NN.decisions.json` when
+   retraining.
 
 ## License
 

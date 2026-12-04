@@ -4,8 +4,10 @@
                                      turns them back into 32-bit when loading, so it computes as before)
   work/onnx/<task>/vocab.txt         WordPiece vocabulary, one token per line (line number = token id)
   work/onnx/<task>/model.json        what the C# code needs to prepare the input the way training did
-  work/onnx/test_case.json           some chapters' model inputs with Python's outputs, to check that the
-                                     C# code gives the same results (csharp/OnnxCheck)
+  work/onnx/punctuation.json         the project's marks, rules and calibration (copy the whole onnx folder to
+                                     the translator's computer for the Paratext plugin)
+  work/onnx/test_case.json           some chapters with Python's words, model outputs and suggestions, to check
+                                     that the C# code gives the same results (csharp/CoreCheck)
 
 The vocabulary is cut down to the tokens that can occur in the project's text: tokens made only of
 characters the project uses (with the whole Unicode block of each non-ASCII one, e.g. all of Devanagari),
@@ -131,26 +133,48 @@ def export_model(cfg, task, marks, chars, log=print):
     log(f"{task}: -> {onnx_path} ({onnx_path.stat().st_size / 2**20:.0f} MB)")
 
 
+def settings(cfg, marks):
+    """punctuation.json: everything else the plugin needs (marks, rules, calibration)."""
+    return dict(project=cfg.project_dir.name, base_model=cfg["base_model"], marks=cfg["marks"], insert=cfg["insert"],
+                word_punctuation=cfg["word_punctuation"], ignore_chars=cfg["ignore_chars"], rules=cfg["rules"],
+                calibration=json.loads(cfg.calibration_file.read_text(encoding="utf-8")))
+
+
+def _item(it, off):
+    return dict(verse=it["key"][2], idx=it["key"][3], word=it["word"], bare=it["bare"], lead=it["lead"],
+                trail=it["trail"], label4=it["label4"], labelc=it["labelc"], vend=it["vend"],
+                ts=it["ts"] - off, cs=it["cs"] - off, ce=it["ce"] - off, te=it["te"] - off)
+
+
 def run(cfg, chapters=(("XXC", 44), ("XXC", 45), ("MAT", 5)), log=print):
+    import csv
+    import tempfile
+    from pathlib import Path
+    from . import suggest
     marks = Marks(cfg)
     proj = Project(cfg["project"])
+    out = cfg.work / "onnx"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "punctuation.json").write_text(json.dumps(settings(cfg, marks), ensure_ascii=False, indent=1), encoding="utf-8")
     streams = []
     for book, ch in chapters:
         text, _ = proj.read(book)
         span = chapter_spans(text).get(ch)
         if span:
             items = chapter_items(text, span, marks, book, ch)
-            streams.append((f"{book} {ch}", items))
+            streams.append((book, ch, text[span[0]:span[1]], items, span[0]))
     case = dict(ends="".join(sorted(marks.end)), chapters=[])
-    for name, items in streams:
-        case["chapters"].append(dict(name=name, sentence_words=[it["bare"] for it in items],
+    for book, ch, raw, items, off in streams:
+        case["chapters"].append(dict(name=f"{book} {ch}", book=book, chapter=ch, raw=raw,
+                                     items=[_item(it, off) for it in items],
+                                     sentence_words=[it["bare"] for it in items],
                                      comma_words=[comma_input(it, marks) for it in items]))
     chars = project_chars(cfg, marks)
     for task in ("sentence", "comma"):
         # Python's results (full vocabulary, PyTorch) for the test chapters, then the export
         tok, model = M.load(cfg.model_dir(task), cfg["trust_remote_code"])
         model = model.to("cpu").eval()
-        for c, (name, items) in zip(case["chapters"], streams):
+        for c, (book, ch, raw, items, off) in zip(case["chapters"], streams):
             words = c[f"{task}_words"]
             keys = [it["key"] for it in items]
             pred = M.predict(task, tok, model, [(words, [0] * len(words), keys)], marks.end)
@@ -158,6 +182,36 @@ def run(cfg, chapters=(("XXC", 44), ("XXC", 45), ("MAT", 5)), log=print):
                                    for k in keys]
         del model, tok
         export_model(cfg, task, marks, chars, log)
-    path = cfg.work / "onnx" / "test_case.json"
+    # Python's suggestions for the test chapters
+    with tempfile.TemporaryDirectory() as tmp:
+        for c in case["chapters"]:
+            f = Path(tmp) / "s.csv"
+            suggest.run(cfg, c["book"], str(c["chapter"]), f, log=lambda *a: None)
+            c["suggestions"] = [dict(verse=r["verse"], idx=int(r["idx"]), word=r["word"], current=r["current"],
+                                     suggested=r["suggested"], prob=float(r["prob"]), level=r["level"],
+                                     source=r["source"], reason=r["reason"])
+                                for r in csv.DictReader(open(f, encoding="utf-8-sig"))]
+    path = out / "test_case.json"
     path.write_text(json.dumps(case, ensure_ascii=False), encoding="utf-8")
-    log(f"-> {path} ({sum(len(c['sentence_words']) for c in case['chapters'])} words)")
+    log(f"-> {out / 'punctuation.json'}")
+    log(f"-> {path} ({sum(len(c['sentence_words']) for c in case['chapters'])} words, "
+        f"{sum(len(c['suggestions']) for c in case['chapters'])} suggestions)")
+
+
+def install(cfg, log=print):
+    """copy the exported models (work/onnx) to <project>/local/PunctuationHelper, where the plugin looks for them.
+    Paratext doesn't send/receive the project's "local" folder, so each computer needs its own copy."""
+    import shutil
+    src = cfg.work / "onnx"
+    need = ["punctuation.json", "sentence/model.onnx", "comma/model.onnx"]
+    missing = [f for f in need if not (src / f).exists()]
+    if missing:
+        raise SystemExit(f"{src} has no {', '.join(missing)}: run 'python -m punctuation export' first")
+    dst = cfg.project_dir / "local" / "PunctuationHelper"
+    files = ["punctuation.json"] + [f"{task}/{name}" for task in ("sentence", "comma")
+                                    for name in ("model.onnx", "vocab.txt", "model.json")]
+    for f in files:
+        (dst / f).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src / f, dst / f)
+    log(f"-> {dst} ({sum((dst / f).stat().st_size for f in files) / 2**20:.0f} MB; restart the Punctuation Helper "
+        f"window in Paratext if it was open)")

@@ -25,6 +25,12 @@ def device():
     return "cuda" if torch.cuda.is_available() else "cpu"
 
 
+def _autocast(dev):
+    """bfloat16 on a GPU; nothing on the CPU (torch.autocast("cuda") fails when no GPU is visible)"""
+    import contextlib
+    return torch.autocast("cuda", dtype=torch.bfloat16) if dev == "cuda" else contextlib.nullcontext()
+
+
 def overlap_windows(words, labels, keys, train=False):
     n = len(words)
     if n == 0:
@@ -168,7 +174,7 @@ def train(task, base_model, streams, ends, epochs=2, lr=3e-5, bs=16, seed=0, max
             enc, _ = encode(tok, data[i:i + bs])
             enc = {k: v.to(dev) for k, v in enc.items()}
             labels = enc.pop("labels")
-            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=dev == "cuda"):
+            with _autocast(dev):
                 logits = model(**enc).logits
             loss = lossf(logits.float().view(-1, spec["num_labels"]), labels.view(-1))
             loss.backward()
@@ -196,7 +202,7 @@ def predict(task, tok, model, streams, ends, bs=32):
         enc, first = encode(tok, batch)
         enc.pop("labels")
         enc = {k: v.to(dev) for k, v in enc.items()}
-        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=dev == "cuda"):
+        with _autocast(dev):
             lg = model(**enc).logits.float().cpu().numpy()
         for r, p, wid in first:
             key, c = batch[r][2][wid], batch[r][3][wid]

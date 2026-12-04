@@ -119,3 +119,23 @@ def test_pages_and_app_js(cfg, tmp_path):
     r = subprocess.run([node, str(Path(__file__).parent / "helper_test.js"), str(out), str(sfm)], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "0 failures" in r.stdout, r.stdout
+
+
+def test_csharp_words_fixture(cfg):
+    """tests/fixture/csharp_words.json: the words of the test project as Python finds them, for the C# check
+    (csharp/CoreCheck --words). Rewritten (and this test fails once) when it is out of date."""
+    from punctuation.export import _item
+    marks = Marks(cfg)
+    chapters = []
+    for book in ("MAT", "MRK"):
+        text, _ = Project(cfg["project"]).read(book)
+        for ch, (s, e) in chapter_spans(text).items():
+            items = chapter_items(text, (s, e), marks, book, ch)
+            chapters.append(dict(name=f"{book} {ch}", raw=text[s:e], items=[_item(it, s) for it in items]))
+    data = dict(settings={k: cfg[k] for k in ("marks", "insert", "word_punctuation", "ignore_chars")}, chapters=chapters)
+    new = json.dumps(data, ensure_ascii=False, indent=1) + "\n"
+    path = Path(__file__).parent / "fixture" / "csharp_words.json"
+    old = path.read_text(encoding="utf-8") if path.exists() else None
+    if old != new:
+        path.write_text(new, encoding="utf-8", newline="\n")
+    assert old == new, "csharp_words.json was out of date and has been rewritten: run the tests again"

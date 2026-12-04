@@ -1,5 +1,5 @@
 // ReSharper disable InconsistentNaming (names match model.json, written by python -m punctuation export)
-namespace PunctuationModels
+namespace PunctuationCore
 {
     /// <summary>model.json: what is needed to give the model its input the way training did.</summary>
     public class ModelInfo

@@ -7,7 +7,7 @@ using System.Text.Json;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 
-namespace PunctuationModels
+namespace PunctuationCore
 {
     /// <summary>
     /// One exported model (a folder written by "python -m punctuation export": model.onnx,

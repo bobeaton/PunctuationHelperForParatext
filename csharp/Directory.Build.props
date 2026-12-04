@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- the plugin copies the native files of this version from the NuGet package -->
+    <OnnxRuntimeVersion>1.20.1</OnnxRuntimeVersion>
+  </PropertyGroup>
+</Project>

@@ -7,6 +7,7 @@
   apply      --book MAT [--levels certain] [--dry-run]   write suggestions into the book (Paratext closed)
   pages      --book MAT [--chapters ..] [--orig <file>]  helper pages -> <project>/shared/PunctuationHelper/<BOOK>
   export     the trained models as ONNX (for the Paratext plugin) -> work/onnx
+  install    copy work/onnx to <project>/local/PunctuationHelper, where the plugin looks for the models
 """
 import argparse
 import sys
@@ -35,7 +36,7 @@ def books(cfg):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m punctuation", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["books", "train", "calibrate", "suggest", "apply", "pages", "export"])
+    ap.add_argument("command", choices=["books", "train", "calibrate", "suggest", "apply", "pages", "export", "install"])
     ap.add_argument("--config", required=True, help="the project's settings (JSON)")
     ap.add_argument("--task", choices=["sentence", "comma"])
     ap.add_argument("--mode", choices=["cv", "final"])
@@ -86,6 +87,9 @@ def main(argv=None):
     elif a.command == "export":
         from . import export
         export.run(cfg)
+    elif a.command == "install":
+        from . import export
+        export.install(cfg)
 
 
 if __name__ == "__main__":

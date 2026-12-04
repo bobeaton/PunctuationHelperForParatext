@@ -1,2 +1,3 @@
 * text=auto
 *.SFM -text
+*.json -text

@@ -3,7 +3,7 @@ using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace PunctuationModels
+namespace PunctuationCore
 {
     /// <summary>
     /// BERT WordPiece tokenizer as used by IndicBERTv2 (no normalization; Hugging Face "Whitespace"

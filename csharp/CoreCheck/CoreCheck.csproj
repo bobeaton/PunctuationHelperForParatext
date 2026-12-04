@@ -7,6 +7,6 @@
     <LangVersion>7.3</LangVersion>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\PunctuationModels\PunctuationModels.csproj" />
+    <ProjectReference Include="..\PunctuationCore\PunctuationCore.csproj" />
   </ItemGroup>
 </Project>
