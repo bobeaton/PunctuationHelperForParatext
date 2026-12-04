@@ -19,7 +19,8 @@
 <script>
 for (const tr of document.querySelectorAll("tr[data-ch]")) {
   try {
-    const t = localStorage.getItem("punctHelper:{{PROJECT}}:{{BOOK}}:" + tr.dataset.ch);
+    const t = localStorage.getItem("punctHelper:{{PROJECT}}:{{BOOK}}:" + tr.dataset.ch)
+      || localStorage.getItem("punctHelper:{{BOOK}}:" + tr.dataset.ch);   // pages made before the project was in the key
     if (t) tr.querySelector(".status").textContent = "✔ " + new Date(t).toLocaleString();
   } catch (e) { /* storage unavailable: no status */ }
 }

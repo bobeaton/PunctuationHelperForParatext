@@ -180,7 +180,7 @@ dotnet build csharp/OnnxCheck -c Release
 csharp/OnnxCheck/bin/Release/net48/OnnxCheck.exe work/onnx --threads 4
 ```
 
-On a Dogri project, the C# logits were within 0.01 of Python's and no decision changed. With 4 threads,
+On a Dogri project, the C# logits were within 0.015 of Python's and no decision changed. With 4 threads,
 a 1,000-word chapter took about 2 s for the sentence model and 1 s for the comma model. Each loaded model
 uses about 0.9 GB of memory.
 
