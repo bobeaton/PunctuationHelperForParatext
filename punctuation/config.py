@@ -6,9 +6,9 @@ from pathlib import Path
 DEFAULTS = {
     # Paratext project folder, e.g. "C:/My Paratext 9 Projects/ABC"
     "project": None,
-    # books (and chapters) whose punctuation the models learn from:
+    # books (and chapters) whose punctuation the models learn from, e.g. "GEN EXO 1-20 RUT MAT-REV XXA 1-12 x3"
+    # (x3 counts a book's chapters 3 times, e.g. text closest to what will be checked), or the older form
     #   {"GEN": "all", "EXO": "1-20", "XXA": {"chapters": "36-43,117-134", "repeat": 3}}
-    # "repeat" counts a book's chapters several times (e.g. text closest to what will be checked)
     "training": {},
     # chapters to measure accuracy on in cross-validation (same format; default: all training chapters)
     "evaluate": None,
@@ -104,12 +104,53 @@ def parse_chapters(spec):
     return out
 
 
+# Paratext's book order (for ranges such as "MAT-REV")
+BOOK_ORDER = """GEN EXO LEV NUM DEU JOS JDG RUT 1SA 2SA 1KI 2KI 1CH 2CH EZR NEH EST JOB PSA PRO ECC SNG ISA JER LAM EZK DAN
+HOS JOL AMO OBA JON MIC NAM HAB ZEP HAG ZEC MAL MAT MRK LUK JHN ACT ROM 1CO 2CO GAL EPH PHP COL 1TH 2TH 1TI 2TI TIT
+PHM HEB JAS 1PE 2PE 1JN 2JN 3JN JUD REV TOB JDT ESG WIS SIR BAR LJE S3Y SUS BEL 1MA 2MA 3MA 4MA 1ES 2ES MAN PS2 ODA
+PSS JSA JDB TBS SST DNT BLT XXA XXB XXC XXD XXE XXF XXG FRT BAK OTH 3ES EZA 5EZ 6EZ INT CNC GLO TDX NDX DAG PS3
+2BA LBA JUB ENO 1MQ 2MQ 3MQ REP 4BA LAO""".split()
+
+
+def _is_book(tok):
+    return len(tok) == 3 and tok.upper() in BOOK_ORDER
+
+
+def parse_books(text):
+    """'GEN EXO 1-20 RUT MAT-REV XXA 1-12 x3' -> [(book, chapter spec, repeat, named)].
+    A book may be followed by chapters ('1-20', '1-3,5') and by 'x3' (count its chapters 3 times).
+    'MAT-REV' is every book from MAT to REV in Paratext's order; named=False for these, so books the
+    project doesn't have are skipped instead of being an error."""
+    out = []
+    for tok in str(text).replace(";", " ").split():
+        up = tok.upper()
+        if "-" in up and all(_is_book(b) for b in up.split("-", 1)):
+            a, z = (BOOK_ORDER.index(b) for b in up.split("-", 1))
+            if z < a:
+                raise SystemExit(f"Book range {tok}: {up.split('-')[0]} comes after {up.split('-')[1]}")
+            out.extend([b, "all", 1, False] for b in BOOK_ORDER[a:z + 1])
+        elif _is_book(up):
+            out.append([up, "all", 1, True])
+        elif up[:1] == "X" and up[1:].isdigit() and out:
+            out[-1][2] = int(up[1:])
+        elif out and all(c.isdigit() or c in ",-" for c in up):
+            out[-1][1] = up if out[-1][1] == "all" else out[-1][1] + "," + up
+        else:
+            raise SystemExit(f"Can't read {tok!r} in {text!r}: expected a book code like MAT, a range like "
+                             "MAT-REV, chapters like 1-20, or x3")
+    return [tuple(e) for e in out]
+
+
 def book_entries(spec):
-    """'training' / 'evaluate' setting -> [(book, chapters or None, repeat)]."""
+    """'training' / 'evaluate' setting -> [(book, chapters or None, repeat, named)].
+    The setting is either a string ("GEN EXO 1-20 RUT MAT-REV", see parse_books) or a dict
+    {"GEN": "all", "EXO": "1-20", "XXA": {"chapters": "1-12", "repeat": 3}}."""
+    if isinstance(spec, str):
+        return [(b, parse_chapters(c), r, named) for b, c, r, named in parse_books(spec)]
     out = []
     for book, v in (spec or {}).items():
         if isinstance(v, dict):
-            out.append((book.upper(), parse_chapters(v.get("chapters", "all")), int(v.get("repeat", 1))))
+            out.append((book.upper(), parse_chapters(v.get("chapters", "all")), int(v.get("repeat", 1)), True))
         else:
-            out.append((book.upper(), parse_chapters(v), 1))
+            out.append((book.upper(), parse_chapters(v), 1, True))
     return out

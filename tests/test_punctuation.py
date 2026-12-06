@@ -39,7 +39,7 @@ def words(cfg, book, ch):
 def test_config_ranges():
     assert parse_chapters("all") is None
     assert parse_chapters("1-3,7") == {1, 2, 3, 7}
-    assert book_entries({"gen": "1-2", "XXA": {"chapters": "5", "repeat": 3}}) == [("GEN", {1, 2}, 1), ("XXA", {5}, 3)]
+    assert book_entries({"gen": "1-2", "XXA": {"chapters": "5", "repeat": 3}}) == [("GEN", {1, 2}, 1, True), ("XXA", {5}, 3, True)]
 
 
 def test_books_found_by_settings_naming(cfg):
@@ -139,3 +139,16 @@ def test_csharp_words_fixture(cfg):
     if old != new:
         path.write_text(new, encoding="utf-8", newline="\n")
     assert old == new, "csharp_words.json was out of date and has been rewritten: run the tests again"
+
+
+def test_book_selection_syntax():
+    from punctuation.config import book_entries
+    e = book_entries("GEN EXO 1-20 RUT MAT-REV XXA 1-3,7 x3")
+    assert e[0] == ("GEN", None, 1, True)
+    assert e[1] == ("EXO", set(range(1, 21)), 1, True)
+    nt = [b for b, _, _, named in e if not named]
+    assert nt[0] == "MAT" and nt[-1] == "REV" and len(nt) == 27
+    assert e[-1] == ("XXA", {1, 2, 3, 7}, 3, True)
+    # the older dict form still works
+    assert book_entries({"MRK": "1-2", "XXC": {"chapters": "5", "repeat": 2}}) == \
+        [("MRK", {1, 2}, 1, True), ("XXC", {5}, 2, True)]

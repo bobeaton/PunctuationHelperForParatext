@@ -16,11 +16,14 @@ from .usfm import Project, chapter_spans
 
 
 def collect(cfg, entries):
-    """[(book, chapters, repeat)] -> {(book, ch): (items, repeat)}"""
+    """[(book, chapters, repeat, named)] -> {(book, ch): (items, repeat)}"""
     proj = Project(cfg["project"])
     marks = Marks(cfg)
     out = {}
-    for book, chs, rep in entries:
+    have = proj.books()
+    for book, chs, rep, named in entries:
+        if not named and book not in have:
+            continue        # a book in a range such as MAT-REV that the project doesn't have
         text, _ = proj.read(book)
         for ch, span in chapter_spans(text).items():
             if chs is None or ch in chs:

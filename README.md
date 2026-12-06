@@ -7,16 +7,14 @@ project whose language the base model knows.
 
 What you get:
 
+- **A Paratext plugin** (Tools > Punctuation Helper) that goes through a chapter's suggestions one at a
+  time inside Paratext: you answer Yes / No / Cancel, and Paratext makes the change like any other edit.
+  It runs the models itself, on an ordinary computer, so translators need no Python. See
+  [step 4](#4-the-paratext-plugin).
 - **Suggestions** for any book or chapters, each marked *certain* or *review* (less certain), with the
-  reason ("sentence model: । (84%)", "comma after a vocative").
-- **Automatic writing** of the certain suggestions into the book, with checks that no word changes.
-- **Helper pages**: offline web pages, one per chapter, where the translator sees every change and
-  suggestion in place, clicks to undo or accept, adds punctuation or quotation marks, fixes the text of a
-  verse, and saves straight back into the Paratext project.
-
-- **A Paratext plugin** (Tools > Punctuation Helper) goes through a chapter's suggestions one at a time
-  (Yes / No / Cancel) inside Paratext; see [step 7](#7-the-paratext-plugin). It runs the models itself, on the
-  CPU, so translators need no Python.
+  reason ("sentence model: । (84%)", "comma after a vocative"), as a spreadsheet.
+- Optionally, **automatic writing** of the certain suggestions into a book, and **helper pages** (offline web
+  pages for reviewing a whole chapter at once); see [step 5](#5-other-ways-to-use-the-suggestions-optional).
 
 > **Languages.** The default base model, [IndicBERTv2](https://huggingface.co/ai4bharat/IndicBERTv2-MLM-only),
 > covers 23 Indian languages. Any Hugging Face model that supports token classification can be named in
@@ -50,37 +48,175 @@ model found 69% of the translator's commas at 85% precision.
 
 ## Setup
 
-- Python 3.10 or later, and about 8 GB of memory.
-- **A GPU is optional.** Training is much faster with an NVIDIA GPU (8 GB was enough), but it also works on
-  an ordinary CPU, just slowly. Training time grows with the number of words of training text. Rough times for
-  everything (`cv` runs for both models, then the final models):
+These steps are for Windows and assume no programming experience. You will type (or paste) a few commands
+into a *terminal*, a window where you run commands by typing them. Each command below is in a grey box: copy
+it, paste it into the terminal (right-click or Ctrl+V), and press Enter.
 
-  | training text | laptop NVIDIA GPU | CPU only |
+### What you need
+
+- A 64-bit Windows 10 or 11 computer with at least 8 GB of memory (16 GB is better) and about 10 GB of free
+  disk space, and an internet connection for the first setup and the first training.
+- **A GPU is optional.** Training is much faster with an NVIDIA graphics card (GPU; 8 GB of GPU memory was
+  enough), but it also works on an ordinary computer, just slowly. Training time grows with the number of
+  words of training text. Rough times for everything (`cv` runs for both models, then the final models):
+
+  | training text | laptop NVIDIA GPU | no GPU |
   |---|---|---|
   | one Gospel (about 15,000 words) | under 10 minutes | about 1 hour |
   | 330,000 words (the Dogri project) | about 1 hour | about 18 hours (leave it running overnight) |
 
-  The CPU times are estimates from measured training steps, not full runs. Making suggestions, and the
-  Paratext plugin, need no GPU (a few seconds per chapter).
-- **How much text?** The models learn from the project's own punctuated books, so there needs to be enough
-  carefully punctuated text. 330,000 words gave the accuracy below; less text gives fewer and weaker
+  The times without a GPU are estimates from measured training steps, not full runs. Making suggestions, and
+  the Paratext plugin, need no GPU (a few seconds per chapter).
+- **Enough punctuated text.** The models learn from the project's own punctuated books, so there needs to be
+  enough carefully punctuated text. 330,000 words gave the accuracy above; less text gives fewer and weaker
   suggestions. The `cv` step measures how well it works on your own text, so a small project can simply try
   it and look at that number before relying on the suggestions.
-- Install PyTorch for your machine first (see [pytorch.org](https://pytorch.org/get-started/locally/)), then:
+
+### Step A. Install the programs (once per computer)
+
+1. **Visual Studio Code** (a free editor with a built-in terminal, which makes the rest easier): from
+   [code.visualstudio.com](https://code.visualstudio.com/), accept the defaults. Start it, click the
+   Extensions icon on the left (four small squares, or Ctrl+Shift+X), search for **Python** and install the
+   one from Microsoft.
+2. **Git and Python.** In Visual Studio Code, open a terminal (menu **Terminal > New Terminal**; a panel
+   opens at the bottom) and run:
+
+   ```
+   winget install Git.Git Python.Python.3.12
+   ```
+
+   If that works, go on to step 3. If `winget` isn't recognized or fails, install them from their websites
+   instead:
+   - **Git**: from [git-scm.com/download/win](https://git-scm.com/download/win), run the installer and
+     accept all the defaults.
+   - **Python 3.12**: from [python.org/downloads/windows](https://www.python.org/downloads/windows/), take
+     the latest 3.12 "Windows installer (64-bit)". On the installer's first screen, **tick "Add python.exe
+     to PATH"** at the bottom, then click "Install Now".
+3. **Close Visual Studio Code and start it again**, so that it finds Git and Python.
+
+### Step B. Get this repository (once)
+
+In Visual Studio Code:
+
+1. Press Ctrl+Shift+P, type `Git: Clone` and press Enter. (If there's no such command, Visual Studio Code
+   hasn't found Git yet: close it and start it again.)
+2. Paste `https://github.com/bobeaton/PunctuationHelperForParatext.git` into the box at the top and press
+   Enter. (Don't choose "Clone from GitHub" in the list below it: that needs a GitHub account.)
+3. Choose a folder to put it in (for example `C:\vscode`). It is copied into a new
+   `PunctuationHelperForParatext` folder there.
+4. Click **Open** when asked, and **Yes, I trust the authors** if asked.
+
+To get later updates: the Source Control icon on the left (or Ctrl+Shift+G), then the **...** menu > **Pull**.
+
+### Step C. Make a Python environment for this repository (once)
+
+An *environment* keeps what this repository installs separate from the rest of the computer. With the
+`PunctuationHelperForParatext` folder open in Visual Studio Code, open a terminal (**Terminal > New
+Terminal**). Its line ends in `PunctuationHelperForParatext>`. Check which Python it finds:
+
+```
+python --version
+```
+
+**If it says `Python 3.12...`** (or 3.11 or newer), make the environment with:
+
+```
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+```
+
+Then press Ctrl+Shift+P, type `Python: Select Interpreter`, and choose the one with `.venv` in it.
+
+**If it says Python can't be found, or shows an older version** than the one you installed in step A
+(for example 3.9), let Visual Studio Code make the environment with the right Python:
+
+1. Press Ctrl+Shift+P, type `Python: Create Environment...` and press Enter.
+2. Choose **Venv** ("Creates a '.venv' virtual environment in the current workspace").
+3. Choose the Python you installed in step A (e.g. Python 3.12.10).
+4. If it asks you to "Select dependencies to install", just click **OK** without ticking
+   `requirements.txt`: PyTorch has to be installed first (step D).
+5. When it's done, open a new terminal (**Terminal > New Terminal**). It should look like:
+
+   ```
+   PS C:\vscode\PunctuationHelperForParatext> & c:/vscode/PunctuationHelperForParatext/.venv/Scripts/Activate.ps1
+   (.venv) PS C:\vscode\PunctuationHelperForParatext>
+   ```
+
+Either way, the terminal's line now starts with `(.venv)`, and from now on Visual Studio Code starts each
+new terminal that way. If instead you get a red message that "running scripts is disabled on this system",
+run this once, then open a new terminal:
+
+```
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+### Step D. Install PyTorch and the rest (once)
+
+First find out whether the computer has an NVIDIA GPU:
+
+```
+nvidia-smi
+```
+
+- **If it prints a table** (with the card's name, and "CUDA Version" at the top right), you have one.
+  Install the GPU version of PyTorch (about 3 GB to download):
+
   ```
-  pip install -r requirements.txt
+  pip install torch --index-url https://download.pytorch.org/whl/cu128
   ```
-- Node.js is only needed to run the helper-page tests.
+
+  `cu128` means CUDA 12.8. Use it whenever the "CUDA Version" shown is 12.8 **or higher**, e.g. 13.0 or
+  13.3. That number is the newest CUDA the NVIDIA driver can run, and newer drivers run older CUDA too.
+  PyTorch is only published for some CUDA versions, so a command with your own number (such as `cu133`)
+  fails with "No matching distribution found". (`cu128` is what the Dogri project's models were trained
+  with.) If yours shows a number lower than 12.8, update the NVIDIA driver (from nvidia.com, or the NVIDIA
+  app), or choose an older CUDA version on [pytorch.org](https://pytorch.org/get-started/locally/) and use
+  the command it shows.
+- **If it says `nvidia-smi` is not recognized**, there is no NVIDIA GPU. Install the CPU version (about
+  200 MB):
+
+  ```
+  pip install torch --index-url https://download.pytorch.org/whl/cpu
+  ```
+
+Then install everything else:
+
+```
+pip install -r requirements.txt
+```
+
+Check that it all works:
+
+```
+python -c "import torch; print('GPU' if torch.cuda.is_available() else 'no GPU (CPU only)')"
+python -m pytest -q
+```
+
+The first line says whether PyTorch will use the GPU (if you have one and it says "no GPU", the CPU version
+of PyTorch got installed: run the `cu128` command again with `--force-reinstall` added). The second runs
+the repository's tests; it should end with something like `8 passed, 1 skipped` (the skipped test needs
+Node.js, which only developers of the helper pages need; you can ignore it).
+
+The base model (IndicBERTv2, about 1 GB) is downloaded automatically the first time you train.
+
+### Each time you come back
+
+Open Visual Studio Code (it reopens the folder), then **Terminal > New Terminal**. Check that the line starts
+with `(.venv)`; if not, run `.venv\Scripts\Activate.ps1`. Then carry on with the commands below.
+
+---
 
 ## 1. Describe the project
 
-Copy `examples/config.example.json`, e.g. to `abc.json`, and edit it:
+Copy `examples/config.example.json` into the `PunctuationHelperForParatext` folder with a name of your own,
+e.g. `abc.json`, where `abc` might be the Paratext project's short name, the language name or its ISO
+code. Then edit it:
 
 | Setting | Meaning |
 |---|---|
 | `project` | the Paratext project folder |
-| `training` | the books whose punctuation you want the models to learn, `"all"` or chapter ranges such as `"1-20"`. `{"chapters": "...", "repeat": 3}` counts chapters several times, for text closest to what will be checked |
-| `evaluate` | chapters to measure accuracy on (default: all training chapters) |
+| `training` | the books whose punctuation you want the models to learn (see below) |
+| `evaluate` | chapters to measure accuracy on (leave it out, or `null`, to use all the training chapters) |
 | `marks` | which characters are sentence ends, question marks, commas, and other marks to leave alone |
 | `insert` | the mark written for each kind |
 | `word_punctuation` | characters stripped off the edges of words (punctuation, quotes, brackets) |
@@ -89,6 +225,16 @@ Copy `examples/config.example.json`, e.g. to `abc.json`, and edit it:
 | `rules` | project conventions that override the models (see below) |
 | `work_dir` | where models, results and backups go (relative to the settings file) |
 | `contact` | the name shown on the helper pages if something goes wrong |
+
+**Choosing books.** `training` and `evaluate` list books by their Paratext codes, separated by spaces:
+
+- `MAT` is a whole book; `EXO 1-20` is chapters 1 to 20 (`1-3,7` also works);
+- `MAT-REV` is every book from Matthew to Revelation that the project has;
+- `XXA 1-12 x3` counts those chapters three times, for text closest to what will be checked.
+
+For example `"training": "GEN EXO 1-20 RUT MAT-REV"`. The example file has `"training": "MAT-REV"` and
+`"evaluate": "GEN 1-3"`, just to show the form. Accuracy measured on only three chapters is rough, so
+usually leave `evaluate` out.
 
 To help choose training books, list the project's books with how much punctuation each has:
 
@@ -119,32 +265,158 @@ The `cv` runs take longest (5 trainings each; about 20–30 minutes each on a la
 They can be stopped and restarted: finished folds are kept. `calibrate` prints how accurate the models were:
 the precision and recall per mark, and how many commas the *certain* suggestions would find.
 
-## 3. Suggest
+## 3. Try the suggestions
 
 ```
 python -m punctuation suggest --config abc.json --book MAT --chapters 1-5
 ```
 
-This writes `work/suggestions_MAT.csv` (open it in Excel): one row per suggestion, with the word, the
-current and suggested mark, the probability, *certain* or *review*, the reason, and the context.
+This writes `suggestions_MAT.csv` in the work folder (open it in Excel): one row per suggestion, with the
+word, the current and suggested mark, the probability, *certain* or *review*, the reason, and the context.
+It's a quick way to see whether the suggestions look sensible before setting up the plugin.
 
-## 4. Write the certain suggestions (optional)
+## 4. The Paratext plugin
+
+The plugin is the easiest way for a translator to use the suggestions. Everything happens inside Paratext:
+it goes to each place in turn, highlights the word in the project's text window, and asks a question such
+as "Change “,” to “।” after this word?". A Yes makes the change through Paratext, like any other edit
+(so Undo, the project history and Send/Receive all work as usual); a No is remembered so it isn't asked
+again. Nothing outside Paratext edits the project's files. The plugin runs the models itself, so the
+computers it runs on need neither Python nor a GPU.
+
+Using it takes two things:
+
+- a) **export the models** in the form the plugin reads, into the project's folder, and
+- b) **build and install the plugin** into Paratext.
+
+Building the plugin needs the free **.NET SDK**, once per computer: from
+[dotnet.microsoft.com/download](https://dotnet.microsoft.com/download) (or
+`winget install Microsoft.DotNet.SDK.8`). Close and reopen Visual Studio Code afterwards.
+
+### 4a. Export the models for use in the Paratext plugin
+
+```
+python -m punctuation export --config abc.json
+python -m punctuation install --config abc.json
+```
+
+`export` writes an `onnx` folder in the work folder (about 460 MB):
+
+- `punctuation.json`: the project's marks, rules and calibration;
+- `sentence/` and `comma/`: each model (`model.onnx`), its vocabulary (`vocab.txt`) and `model.json`;
+- `test_case.json`: three chapters with Python's results, for the check below.
+
+`install` copies it to the project's own `local\PunctuationHelper` folder, e.g.
+`C:\My Paratext 9 Projects\ABC\local\PunctuationHelper`. The models only fit the project they were trained
+on, so that is the only place the plugin looks. Paratext doesn't send/receive `local`, so each team
+member's computer that will use this plugin needs its own copy (see [4d](#4d-team-members-computers)).
+
+Two things make the models smaller (227 MB each instead of 1,060 MB) without changing any result:
+
+- **A smaller vocabulary.** It keeps only the tokens that can occur in the project's script, e.g. 43,000 of
+  IndicBERTv2's 250,000 for Devanagari. A Telugu project would keep the Telugu ones. A word with a character
+  the project's text didn't have at export time can't be read; export again if that happens.
+- **Weights stored as 16-bit numbers.** The models still compute in 32-bit.
+
+Optionally, check that the plugin's C# code gives the same results as Python (`csharp/PunctuationCore` is
+the C# version of reading the USFM, running the models and rules, and making a change):
+
+```
+dotnet build csharp/CoreCheck -c Release
+csharp/CoreCheck/bin/Release/net48/CoreCheck.exe work-ABC/onnx --threads 4
+```
+
+On the Dogri project the words, all 44 suggestions on the three test chapters and the probabilities (within
+0.001) were the same as Python's. With 4 threads a 1,000-word chapter takes about 3.5 s. The two models use
+about 1.8 GB of memory while loaded.
+
+### 4b. Build and install the plugin
+
+Paratext 9.4 or later (64-bit). Close Paratext first; the install asks for administrator rights.
+
+```
+dotnet build csharp/PunctuationHelperPlugin -c Release
+powershell -ExecutionPolicy Bypass -File csharp\install.ps1
+```
+
+This copies the plugin (`csharp\PunctuationHelperPlugin\bin\Release\plugin`) to
+`C:\Program Files\Paratext 9\plugins\PunctuationHelperForParatext`.
+
+### 4c. Using it
+
+In Paratext, open the project, then **Tools > Punctuation Helper...**.
+
+![The Punctuation Helper on Paratext's Tools menu, and the highlight on the View menu](docs/images/tools-menu.png)
+
+The menu items appear in every project (Paratext has no way for a plugin to show them only in some); in a
+project without models the Punctuation Helper says so and offers to open these instructions.
+
+The Punctuation Helper's window stays in front of Paratext, but you can go on working in Paratext while
+it's open:
+
+![The Punctuation Helper window](docs/images/plugin-window.png)
+
+1. **Check Current Chapter for Punctuation**, or **Check from Current Verse** (afterwards it offers to go
+   on to the next chapter, so you can stop and continue later).
+2. For each suggestion, this window will appear:
+
+   ![A suggestion: change the comma after a word to a sentence end](docs/images/suggestion-window.png)
+
+   The window shows the verse: the word is highlighted, the mark that would go is struck out in red, and
+   the new mark is green. Below it is the reason (the model and how sure it is, or the rule). **Yes** (Y)
+   makes the change in Paratext, **No** (N) leaves it, **Cancel** stops.
+3. **Include less certain suggestions** also asks about the less certain ones.
+
+To see the place in the project text window too, turn on **View > Highlight what Punctuation Helper is
+asking about** in the project's text window (once; Paratext remembers it).
+
+The answers are kept with the project (Paratext plugin data `decisions.json`, shared by Send/Receive).
+A suggestion answered No isn't asked again while the text there stays the same, and the answers are material
+for retraining.
+
+### 4d. Team members' computers
+
+On team members' computers that won't be *building* the models or the plugin, but only using them after
+they're built, nothing needs installing except the plugin and the models. Copy these to that computer (e.g.
+on a USB stick):
+
+- the plugin folder, `csharp\PunctuationHelperPlugin\bin\Release\plugin`;
+- the models folder, `onnx` in the work folder (e.g. `work-ABC\onnx`);
+- `csharp\install.ps1`.
+
+Close Paratext there, and in a terminal in the folder holding them (in Windows Explorer: right-click the
+folder > **Open in Terminal**) run, with the project's short name in place of `ABC`:
+
+```
+powershell -ExecutionPolicy Bypass -File install.ps1 -Source plugin -Models onnx -Project ABC
+```
+
+## 5. Other ways to use the suggestions (optional)
+
+The plugin is the recommended way. These work outside Paratext, on the project's files, so Paratext must be
+closed (or the chapter closed) while they run.
+
+### 5a. Write the certain suggestions automatically
 
 For a book with little punctuation, writing the certain suggestions first saves the translator a lot of
-clicking. **Close Paratext first.**
+questions. **Close Paratext first.**
 
 ```
 python -m punctuation apply --config abc.json --book MAT --dry-run    # just count
 python -m punctuation apply --config abc.json --book MAT
 ```
 
-A copy of the book file goes to `work/backups/` first.
+A copy of the book file goes to `backups` in the work folder first.
 
-## 5. Let the translator review: the helper pages
+### 5b. Helper pages
+
+Offline web pages, one per chapter, where the translator sees every change and suggestion in the chapter at
+once, clicks to undo or accept, adds punctuation or quotation marks, fixes the text of a verse, and saves
+straight back into the Paratext project file.
 
 ```
 python -m punctuation pages --config abc.json --book MAT --chapters 1-5 \
-       [--orig work/backups/41MATABC.<date>.SFM]
+       [--orig work-ABC/backups/41MATABC.<date>.SFM]
 ```
 
 The pages go to `<project>/shared/PunctuationHelper/MAT/`, so Send/Receive takes them to the translator.
@@ -171,80 +443,6 @@ What the translator does:
    are the best material for retraining later.
 
 `NN.html#preview` shows a page read-only, without file access.
-
-## 6. Export the models for the plugin
-
-```
-python -m punctuation export --config myproject.json
-```
-
-This writes `work/onnx`, the folder the plugin needs (about 460 MB):
-
-- `punctuation.json`: the project's marks, rules and calibration;
-- `sentence/` and `comma/`: each model (`model.onnx`), its vocabulary (`vocab.txt`) and `model.json`;
-- `test_case.json`: three chapters with Python's results, for the check below.
-
-Two things make the models smaller (227 MB each instead of 1,060 MB) without changing any result:
-
-- **A smaller vocabulary.** It keeps only the tokens that can occur in the project's script, e.g. 43,000 of
-  IndicBERTv2's 250,000 for Devanagari. A Telugu project would keep the Telugu ones. A word with a character
-  the project's text didn't have at export time can't be read; export again if that happens.
-- **Weights stored as 16-bit numbers.** The models still compute in 32-bit.
-
-`csharp/PunctuationCore` is the C# version of reading the USFM, running the models, the rules and the
-suggestions, and making a change. `csharp/CoreCheck` checks it against Python:
-
-```
-dotnet build csharp/CoreCheck -c Release
-csharp/CoreCheck/bin/Release/net48/CoreCheck.exe work/onnx --threads 4
-csharp/CoreCheck/bin/Release/net48/CoreCheck.exe --words tests/fixture/csharp_words.json
-```
-
-On a Dogri project the words, all 44 suggestions on the three test chapters and the probabilities (within
-0.001) were the same as Python's. With 4 threads a 1,000-word chapter takes about 3.5 s. The two models use
-about 1.8 GB of memory while loaded.
-
-## 7. The Paratext plugin
-
-Build and install (Paratext 9.4 or later, 64-bit; the install needs administrator rights and Paratext closed):
-
-```
-dotnet build csharp/PunctuationHelperPlugin -c Release
-powershell -ExecutionPolicy Bypass -File csharp\install.ps1
-```
-
-This copies `csharp/PunctuationHelperPlugin/bin/Release/plugin` to
-`C:\Program Files\Paratext 9\plugins\PunctuationHelperForParatext`.
-
-The models only fit the project they were trained on, so the plugin looks for them in one place only: the
-project's own `local\PunctuationHelper` folder, e.g. `C:\My Paratext 9 Projects\ABC\local\PunctuationHelper`
-(Paratext doesn't send/receive `local`, so each computer needs its own copy). Put them there with:
-
-```
-python -m punctuation install --config myproject.json
-```
-
-On a computer without Python, copy the plugin folder and the `work/onnx` folder there and run
-`install.ps1 -Source <plugin folder> -Models <onnx folder> -Project ABC`.
-
-The menu items appear in every project (Paratext has no way for a plugin to show them only in some); in a
-project without models the Punctuation Helper just says so.
-
-In Paratext, open the project, then **Tools > Punctuation Helper...**. Its window stays in front of Paratext
-but you can go on working in Paratext while it's open:
-
-1. **Check Current Chapter for Punctuation**, or **Check from Current Verse** (afterwards it offers to go
-   on to the next chapter, so you can stop and continue later).
-2. For each suggestion, a window shows the verse: the mark that would go is struck out in red, the new mark
-   is green. **Yes** (Y) makes the change in Paratext, **No** (N) leaves it, **Cancel** stops.
-3. **Include less certain suggestions** also asks about the ones the helper pages show in purple.
-
-To see the place in the text window too, turn on **View > Highlight what Punctuation Helper is asking
-about** in the project's text window (once; Paratext remembers it).
-
-The answers are kept with the project (Paratext plugin data `decisions.json`, shared by Send/Receive).
-A suggestion answered No isn't asked again while the text there stays the same, and the answers are material
-for retraining.
 
 ---
 
