@@ -231,7 +231,8 @@ code. Then edit it:
 | `insert` | the mark written for each kind |
 | `word_punctuation` | characters stripped off the edges of words (punctuation, quotes, brackets) |
 | `ignore_chars` | characters removed from words before the model sees them (e.g. zero-width joiner) |
-| `precision` | how often *certain* and *review* suggestions must have been right in cross-validation |
+| `precision` | how often *certain* and *review* suggestions to add a mark must have been right in cross-validation |
+| `removal` | for suggestions to remove a mark: at most what share of the text's existing marks they would have contradicted in cross-validation (default 1% for *certain*, 5% for *review*) |
 | `rules` | project conventions that override the models (see below) |
 | `work_dir` | where models, results and backups go (relative to the settings file) |
 | `contact` | the name shown on the helper pages if something goes wrong |
@@ -287,7 +288,9 @@ python -m punctuation train --config abc.json --task comma    --mode final
 
 The `cv` runs take longest (5 trainings each; about 20–30 minutes each on a laptop GPU for 300,000 words).
 They can be stopped and restarted: finished folds are kept. `calibrate` prints how accurate the models were:
-the precision and recall per mark, and how many commas the *certain* suggestions would find.
+the precision and recall per mark, how many commas the *certain* suggestions would find, and how many of the
+existing marks the removal suggestions would contradict. A threshold of 1.01 means "never": that kind of
+suggestion isn't made (or never counts as *certain*) because the models weren't accurate enough.
 
 ## 3. Try the suggestions
 

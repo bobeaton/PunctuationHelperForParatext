@@ -28,10 +28,11 @@ DEFAULTS = {
     # a suggestion is "certain" when, in cross-validation, suggestions that strong were right this often;
     # "review" (shown as less certain) at this lower precision
     "precision": {"certain": 0.85, "review": 0.5},
+    # removing a mark: "certain" / "review" only where, in cross-validation, removals that strong would
+    # have contradicted at most this share of the text's existing marks of that kind
+    "removal": {"certain": 0.01, "review": 0.05},
     "comma": {
         "review_min_prob": 0.30,       # suggest adding a comma from this comma-model probability
-        "remove_review_below": 0.10,   # suggest removing an existing comma below this probability
-        "remove_certain_below": 0.02,
     },
     # project conventions checked by rule (they override the models), e.g.
     #   {"type": "comma_after", "words": ["brothers"], "reason": "comma after a vocative"}

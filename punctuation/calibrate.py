@@ -1,14 +1,20 @@
 """Turn the cross-validation predictions into probabilities and thresholds -> work/calibration.json.
 
 Sentence model: a small logistic regression on its 4 logits + "is this the last word of the verse"
-gives a probability per class. For each class (comma excluded: the comma model decides commas) and
-position (inside a verse / verse end), the threshold for "certain" is the lowest probability at which
-the model's choices of that class, taken from the strongest down, were still right at least
-precision.certain of the time; "review" likewise at precision.review.
+gives a probability per class. For adding a sentence end or question mark, per position (inside a verse /
+verse end), the threshold for "certain" is the lowest probability at which the model's choices of that
+class, taken from the strongest down, were still right at least precision.certain of the time; "review"
+likewise at precision.review.
+
+Removing a mark can't be measured that way: cross-validation takes the text's marks as correct, so a
+removal there is always a mistake (and "no mark" is right ~98% of the time anyway, which says nothing about
+removals). Instead a removal threshold is the one at which removals would contradict at most
+removal.certain (or removal.review) of the existing marks of that kind in the held-out text. A weak model
+contradicts many correct marks, so its removals come out "never certain" (threshold 1.01 / 0).
 
 Comma model: logistic regression on its logit + verse end -> P(comma). "certain" at precision.certain;
-adding a comma is suggested for review from comma.review_min_prob, removing one below
-comma.remove_review_below / comma.remove_certain_below.
+adding a comma is suggested for review from comma.review_min_prob; removing one as above, below a
+threshold that is at most comma.review_min_prob.
 """
 import csv
 import json
@@ -49,11 +55,36 @@ def _threshold(p, ok, want):
     return float(p[order][k]), int(k + 1), int(ok[order][:k + 1].sum())
 
 
+def _remove_above(p_flagged, n_marks, rate):
+    """Sentence-mark removal: the lowest threshold t such that removing where P(no mark) >= t would
+    contradict at most rate * n_marks of the existing (correct) marks. p_flagged: P(no mark) of the marks the
+    model would remove (it predicts "no mark" there). 1.01 = never."""
+    if n_marks == 0:
+        return 1.01
+    k = int(rate * n_marks)
+    v = np.sort(np.asarray(p_flagged))[::-1]
+    return 0.0 if len(v) <= k else min(float(v[k]) + 1e-6, 1.01)
+
+
+def _remove_below(p_marks, rate):
+    """Comma removal: the highest threshold t such that removing where P(comma) < t would flag at most
+    rate of the existing (correct) commas. 0 = never."""
+    if len(p_marks) == 0:
+        return 0.0
+    v = np.sort(np.asarray(p_marks))
+    k = int(rate * len(v))
+    return float(v[k]) if k < len(v) else 1.0
+
+
 def _rows(path):
     return [r for r in csv.DictReader(open(path, encoding="utf-8-sig")) if int(r["label"]) >= 0]
 
 
 def run(cfg):
+    old = [k for k in ("remove_review_below", "remove_certain_below") if k in cfg["comma"]]
+    if old:
+        print(f"Note: the settings' comma.{' / comma.'.join(old)} are no longer used: removal thresholds now come "
+              "from cross-validation (see 'removal' in the README)", flush=True)
     want_c, want_r = cfg["precision"]["certain"], cfg["precision"]["review"]
     out = {"sentence": {}, "comma": {}}
     # ---- sentence model
@@ -71,7 +102,17 @@ def run(cfg):
         print(f"  {NAMES[c]:8} precision {tp / max((pred == c).sum(), 1):.2f} recall {tp / max((Y == c).sum(), 1):.2f}"
               f"  (n={int((Y == c).sum())})")
     thr = {}
-    for c in (0, 2, 3):
+    rem_c, rem_r = cfg["removal"]["certain"], cfg["removal"]["review"]
+    for pos in (0, 1):
+        # "0_pos" is used only to remove an existing sentence end (see suggest.py)
+        marks = (V == pos) & (Y == 2)
+        flagged = P[marks & (pred == 0), 0]
+        tc, tr = _remove_above(flagged, int(marks.sum()), rem_c), _remove_above(flagged, int(marks.sum()), rem_r)
+        thr[f"0_{pos}"] = {"certain": tc, "review": tr}
+        n_c, n_r = int((flagged >= tc).sum()), int((flagged >= tr).sum())
+        print(f"  remove {NAMES[2]} {'verse end' if pos else 'inside':9} certain p>={tc:.2f} (contradicts {n_c} of "
+              f"{int(marks.sum())} existing), review p>={tr:.2f} (contradicts {n_r})")
+    for c in (2, 3):
         for pos in (0, 1):
             m = (V == pos) & (pred == c)
             ok = Y[m] == c
@@ -98,11 +139,12 @@ def run(cfg):
     rmin = cfg["comma"]["review_min_prob"]
     m = p >= rmin
     print(f"  review  p>={rmin:.2f}: {int(m.sum())} suggested, precision {(Y[m] == 1).mean() if m.any() else 0:.2f}")
-    for t in (cfg["comma"]["remove_certain_below"], cfg["comma"]["remove_review_below"]):
-        print(f"  removing commas with p<{t:.2f} would flag {((p < t) & (Y == 1)).sum() / max(Y.sum(), 1):.1%} of correct commas")
+    pc = p[Y == 1]
+    rc, rr = (min(_remove_below(pc, rem_c), rmin), min(_remove_below(pc, rem_r), rmin))
+    for name, t in (("certain", rc), ("review", rr)):
+        print(f"  remove , {name:7} p<{t:.2f}: contradicts {int((pc < t).sum())} of {len(pc)} existing commas")
     lr = LogisticRegression(max_iter=3000).fit(X, Y)
     out["comma"] = {"coef": lr.coef_[0].tolist(), "intercept": float(lr.intercept_[0]), "certain": tc,
-                    "review": rmin, "remove_review": cfg["comma"]["remove_review_below"],
-                    "remove_certain": cfg["comma"]["remove_certain_below"]}
+                    "review": rmin, "remove_review": rr, "remove_certain": rc}
     cfg.calibration_file.write_text(json.dumps(out, indent=1), encoding="utf-8")
     print(f"-> {cfg.calibration_file}")
