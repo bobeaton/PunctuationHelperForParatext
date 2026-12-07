@@ -161,3 +161,21 @@ def test_evaluate_outside_training_warns(cfg):
     assert evaluate_warning(data, collect(cfg, book_entries("MAT 1"))) is None
     w = evaluate_warning(data, collect(cfg, book_entries("MAT 1 MRK")))
     assert w and "MRK" in w and "MAT" not in w.split("(")[1].split(")")[0]
+
+
+def test_package_zip(cfg, tmp_path):
+    import zipfile
+    from punctuation.package import MODEL_FILES, run as package_run
+    for f in MODEL_FILES:
+        (cfg.work / "onnx" / f).parent.mkdir(parents=True, exist_ok=True)
+        (cfg.work / "onnx" / f).write_text("x", encoding="utf-8")
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    (plugin / "PunctuationHelperForParatext.ptxplg").write_bytes(b"dll")
+    package_run(cfg, plugin, log=lambda s: None)
+    names = set(zipfile.ZipFile(cfg.work / "PunctuationHelper-TST.zip").namelist())
+    top = "PunctuationHelper-TST/"
+    assert {top + n for n in ("Install.cmd", "install.ps1", "Read me.txt", "plugin/PunctuationHelperForParatext.ptxplg")} <= names
+    assert {top + "models/" + f for f in MODEL_FILES} <= names
+    cmd = (cfg.work / "PunctuationHelper-TST" / "Install.cmd").read_bytes()
+    assert b'-Project "TST"' in cmd and b"\r\n" in cmd

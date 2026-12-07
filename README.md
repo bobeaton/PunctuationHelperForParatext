@@ -313,30 +313,32 @@ computers it runs on need neither Python nor a GPU.
 
 Using it takes two things:
 
-- a) **export the models** in the form the plugin reads, into the project's folder, and
-- b) **build and install the plugin** into Paratext.
+- a) **export the models** in the form the plugin reads, and
+- b) **package** them with the plugin into one zip file, which installs both on any computer with Paratext
+  (this one included) by double-clicking `Install.cmd`.
 
-Building the plugin needs the free **.NET SDK**, once per computer: from
-[dotnet.microsoft.com/download](https://dotnet.microsoft.com/download) (or
-`winget install Microsoft.DotNet.SDK.8`). Close and reopen Visual Studio Code afterwards.
+Nothing else needs installing for this: the plugin comes ready-built from the project's
+[GitHub releases](https://github.com/bobeaton/PunctuationHelperForParatext/releases). (Building the plugin
+yourself is only needed to change its code; see [4e](#4e-building-the-plugin-yourself).)
 
 ### 4a. Export the models for use in the Paratext plugin
 
 ```
 python -m punctuation export --config abc.json
-python -m punctuation install --config abc.json
 ```
 
 `export` writes an `onnx` folder in the work folder (about 460 MB):
 
 - `punctuation.json`: the project's marks, rules and calibration;
 - `sentence/` and `comma/`: each model (`model.onnx`), its vocabulary (`vocab.txt`) and `model.json`;
-- `test_case.json`: three chapters with Python's results, for the check below.
+- `test_case.json`: three chapters with Python's results, for the check in [4e](#4e-building-the-plugin-yourself).
 
-`install` copies it to the project's own `local\PunctuationHelper` folder, e.g.
-`C:\My Paratext 9 Projects\ABC\local\PunctuationHelper`. The models only fit the project they were trained
-on, so that is the only place the plugin looks. Paratext doesn't send/receive `local`, so each team
-member's computer that will use this plugin needs its own copy (see [4d](#4d-team-members-computers)).
+The plugin looks for the models in the project's own `local\PunctuationHelper` folder, e.g.
+`C:\My Paratext 9 Projects\ABC\local\PunctuationHelper`, since they only fit the project they were trained
+on. Paratext doesn't send/receive `local`, so each computer that will use the plugin needs its own copy:
+that is what the package in [4b](#4b-install-the-plugin-and-the-models) is for. (After retraining, when the
+plugin is already installed on this computer, `python -m punctuation install --config abc.json` copies just
+the new models there.)
 
 Two things make the models smaller (227 MB each instead of 1,060 MB) without changing any result:
 
@@ -345,29 +347,22 @@ Two things make the models smaller (227 MB each instead of 1,060 MB) without cha
   the project's text didn't have at export time can't be read; export again if that happens.
 - **Weights stored as 16-bit numbers.** The models still compute in 32-bit.
 
-Optionally, check that the plugin's C# code gives the same results as Python (`csharp/PunctuationCore` is
-the C# version of reading the USFM, running the models and rules, and making a change):
+### 4b. Install the plugin and the models
 
 ```
-dotnet build csharp/CoreCheck -c Release
-csharp/CoreCheck/bin/Release/net48/CoreCheck.exe work-ABC/onnx --threads 4
+python -m punctuation package --config abc.json
 ```
 
-On the Dogri project the words, all 44 suggestions on the three test chapters and the probabilities (within
-0.001) were the same as Python's. With 4 threads a 1,000-word chapter takes about 3.5 s. The two models use
-about 1.8 GB of memory while loaded.
+This makes `PunctuationHelper-ABC.zip` in the work folder (about 425 MB), holding the plugin (downloaded
+from the latest GitHub release), the project's models, and `Install.cmd`. To install on any computer with
+Paratext 9.4 or later (64-bit), this one included:
 
-### 4b. Build and install the plugin
+1. Extract the zip: right-click it > **Extract All**.
+2. In the extracted folder, double-click **Install.cmd** and allow it to make changes (it needs
+   administrator rights). If Paratext is open, it asks you to close it.
 
-Paratext 9.4 or later (64-bit). Close Paratext first; the install asks for administrator rights.
-
-```
-dotnet build csharp/PunctuationHelperPlugin -c Release
-powershell -ExecutionPolicy Bypass -File csharp\install.ps1
-```
-
-This copies the plugin (`csharp\PunctuationHelperPlugin\bin\Release\plugin`) to
-`C:\Program Files\Paratext 9\plugins\PunctuationHelperForParatext`.
+It puts the plugin in Paratext's `plugins\PunctuationHelperForParatext` folder and the models in the
+project's `local\PunctuationHelper` folder.
 
 ### 4c. Using it
 
@@ -403,20 +398,45 @@ for retraining.
 
 ### 4d. Team members' computers
 
-On team members' computers that won't be *building* the models or the plugin, but only using them after
-they're built, nothing needs installing except the plugin and the models. Copy these to that computer (e.g.
-on a USB stick):
+Team members' computers need nothing but Paratext and the project: give them `PunctuationHelper-ABC.zip`
+(on a USB stick, or a shared drive or download link; it is too big to send by e-mail), and they install it as
+in [4b](#4b-install-the-plugin-and-the-models). After the models are retrained, make and give out a new zip
+the same way.
 
-- the plugin folder, `csharp\PunctuationHelperPlugin\bin\Release\plugin`;
-- the models folder, `onnx` in the work folder (e.g. `work-ABC\onnx`);
-- `csharp\install.ps1`.
+### 4e. Building the plugin yourself
 
-Close Paratext there, and in a terminal in the folder holding them (in Windows Explorer: right-click the
-folder > **Open in Terminal**) run, with the project's short name in place of `ABC`:
+Only needed to change the plugin's code. Install the free **.NET SDK** from
+[dotnet.microsoft.com/download](https://dotnet.microsoft.com/download) (or
+`winget install Microsoft.DotNet.SDK.8`), close and reopen Visual Studio Code, then:
 
 ```
-powershell -ExecutionPolicy Bypass -File install.ps1 -Source plugin -Models onnx -Project ABC
+dotnet build csharp/PunctuationHelperPlugin -c Release
 ```
+
+Once `csharp\PunctuationHelperPlugin\bin\Release\plugin` exists, `package` uses it instead of the GitHub
+release (`--plugin <folder or zip>` names another). To install just the plugin on this computer (Paratext
+closed; it asks for administrator rights):
+
+```
+powershell -ExecutionPolicy Bypass -File csharp\install.ps1
+```
+
+To check that the plugin's C# code gives the same results as Python (`csharp/PunctuationCore` is the C#
+version of reading the USFM, running the models and rules, and making a change):
+
+```
+dotnet build csharp/CoreCheck -c Release
+csharp/CoreCheck/bin/Release/net48/CoreCheck.exe work-ABC/onnx --threads 4
+```
+
+On the Dogri project the words, all 44 suggestions on the three test chapters and the probabilities (within
+0.001) were the same as Python's. With 4 threads a 1,000-word chapter takes about 3.5 s. The two models use
+about 1.8 GB of memory while loaded.
+
+To publish a new plugin build as a GitHub release: raise `<Version>` in
+`csharp/PunctuationHelperPlugin/PunctuationHelperPlugin.csproj`, commit, then push a tag, e.g.
+`git tag v0.1.1` and `git push origin v0.1.1`. A GitHub Actions workflow
+(`.github/workflows/release-plugin.yml`) builds it and attaches `PunctuationHelperPlugin.zip` to the release.
 
 ## 5. Other ways to use the suggestions (optional)
 

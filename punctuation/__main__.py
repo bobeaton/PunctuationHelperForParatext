@@ -8,6 +8,7 @@
   pages      --book MAT [--chapters ..] [--orig <file>]  helper pages -> <project>/shared/PunctuationHelper/<BOOK>
   export     the trained models as ONNX (for the Paratext plugin) -> work/onnx
   install    copy work/onnx to <project>/local/PunctuationHelper, where the plugin looks for the models
+  package    [--plugin <folder or zip>]   plugin + models + Install.cmd -> work/PunctuationHelper-<project>.zip
 """
 import argparse
 import sys
@@ -36,7 +37,7 @@ def books(cfg):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m punctuation", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["books", "train", "calibrate", "suggest", "apply", "pages", "export", "install"])
+    ap.add_argument("command", choices=["books", "train", "calibrate", "suggest", "apply", "pages", "export", "install", "package"])
     ap.add_argument("--config", required=True, help="the project's settings (JSON)")
     ap.add_argument("--task", choices=["sentence", "comma"])
     ap.add_argument("--mode", choices=["cv", "final"])
@@ -51,6 +52,7 @@ def main(argv=None):
     ap.add_argument("--out", help="pages: output folder")
     ap.add_argument("--base-model", help="override the config's base_model (e.g. to compare models)")
     ap.add_argument("--work-dir", help="override the config's work_dir")
+    ap.add_argument("--plugin", help="package: the plugin folder or zip (default: the local build, else the latest release)")
     ap.add_argument("--trust-remote-code", action="store_true", help="allow the base model's own code (IndicBERT v3)")
     a = ap.parse_args(argv)
     from .config import load_config
@@ -90,6 +92,9 @@ def main(argv=None):
     elif a.command == "install":
         from . import export
         export.install(cfg)
+    elif a.command == "package":
+        from . import package
+        package.run(cfg, a.plugin)
 
 
 if __name__ == "__main__":
