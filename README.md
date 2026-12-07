@@ -101,7 +101,7 @@ In Visual Studio Code:
 1. Press Ctrl+Shift+P, type `Git: Clone` and press Enter. (If there's no such command, Visual Studio Code
    hasn't found Git yet: close it and start it again.)
 2. Paste `https://github.com/bobeaton/PunctuationHelperForParatext.git` into the box at the top and press
-   Enter. (Don't choose "Clone from GitHub" in the list below it: that needs a GitHub account.)
+   Enter. (Don't choose "Clone from GitHub" in the list below it unless you have a GitHub account to log-in with.)
 3. Choose a folder to put it in (for example `C:\vscode`). It is copied into a new
    `PunctuationHelperForParatext` folder there.
 4. Click **Open** when asked, and **Yes, I trust the authors** if asked.
@@ -152,7 +152,7 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 
 ### Step D. Install PyTorch and the rest (once)
 
-First find out whether the computer has an NVIDIA GPU:
+First, to find out if the computer has an NVIDIA GPU, execute this command in the Terminal:
 
 ```
 nvidia-smi
@@ -185,7 +185,7 @@ Then install everything else:
 pip install -r requirements.txt
 ```
 
-Check that it all works:
+To check that it all works, execute the commands:
 
 ```
 python -c "import torch; print('GPU' if torch.cuda.is_available() else 'no GPU (CPU only)')"
@@ -216,7 +216,7 @@ code. Then edit it:
 |---|---|
 | `project` | the Paratext project folder |
 | `training` | the books whose punctuation you want the models to learn (see below) |
-| `evaluate` | chapters to measure accuracy on (leave it out, or `null`, to use all the training chapters) |
+| `evaluate` | books/chapters within the 'training' set with particularly careful punctuation to measure accuracy on (leave it out, or `null`, to use all the training chapters) |
 | `marks` | which characters are sentence ends, question marks, commas, and other marks to leave alone |
 | `insert` | the mark written for each kind |
 | `word_punctuation` | characters stripped off the edges of words (punctuation, quotes, brackets) |
@@ -228,13 +228,12 @@ code. Then edit it:
 
 **Choosing books.** `training` and `evaluate` list books by their Paratext codes, separated by spaces:
 
-- `MAT` is a whole book; `EXO 1-20` is chapters 1 to 20 (`1-3,7` also works);
+- `MAT` is a whole book; `EXO 1-20` is chapters 1 to 20 of the EXO book (`1-3,7` also works);
 - `MAT-REV` is every book from Matthew to Revelation that the project has;
-- `XXA 1-12 x3` counts those chapters three times, for text closest to what will be checked.
+- `XXA 1-12 x3` counts those chapters three times, giving higher weights to the punctuation used in those chapters.
 
-For example `"training": "GEN EXO 1-20 RUT MAT-REV"`. The example file has `"training": "MAT-REV"` and
-`"evaluate": "GEN 1-3"`, just to show the form. Accuracy measured on only three chapters is rough, so
-usually leave `evaluate` out.
+For example `"training": "GEN EXO 1-20 RUT MAT-REV"` would make the training corpus the entire New Testament, plus the books of GEN, RUT and chapters 1-20 of EXO. 
+The example file has `"training": "MAT-REV"` and `"evaluate": null`, as examples since it's usually best to leave `evaluate` out.
 
 To help choose training books, list the project's books with how much punctuation each has:
 
