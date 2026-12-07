@@ -39,6 +39,18 @@ def stream(task, items, marks):
     return [comma_input(it, marks) for it in items], [it["labelc"] for it in items], [it["key"] for it in items]
 
 
+def evaluate_warning(data, ev):
+    """a warning if some 'evaluate' chapters aren't training chapters, else None"""
+    outside = sorted(c for c in ev if c not in data)
+    if not outside:
+        return None
+    books = sorted({b for b, _ in outside})
+    return (f"WARNING: {len(outside)} of the {len(ev)} 'evaluate' chapters ({' '.join(books)}) are not in 'training'.\n"
+            "  The final models will never learn from them, and when no evaluate chapter is in 'training' all five\n"
+            "  cross-validation runs train on the same text. Usually 'evaluate' should be some of the training\n"
+            "  chapters (those most like what will be checked), or left out.")
+
+
 def run(cfg, task, mode, folds=None, max_steps=None):
     marks = Marks(cfg)
     tp = cfg["training_params"]
@@ -59,6 +71,11 @@ def run(cfg, task, mode, folds=None, max_steps=None):
         print(f"saved {out}")
         return
     ev = collect(cfg, book_entries(cfg["evaluate"])) if cfg["evaluate"] else data
+    if not ev:
+        raise SystemExit("No chapters to evaluate: check 'evaluate' in the config")
+    warning = evaluate_warning(data, ev)
+    if warning:
+        print(warning, flush=True)
     chapters = sorted(ev)
     nf = tp["folds"]
     fold_of = {c: i % nf for i, c in enumerate(chapters)}

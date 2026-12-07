@@ -101,7 +101,8 @@ In Visual Studio Code:
 1. Press Ctrl+Shift+P, type `Git: Clone` and press Enter. (If there's no such command, Visual Studio Code
    hasn't found Git yet: close it and start it again.)
 2. Paste `https://github.com/bobeaton/PunctuationHelperForParatext.git` into the box at the top and press
-   Enter. (Don't choose "Clone from GitHub" in the list below it unless you have a GitHub account to log-in with.)
+   Enter. (Don't choose "Clone from GitHub" in the list below it unless you have a GitHub account to log in
+   with.)
 3. Choose a folder to put it in (for example `C:\vscode`). It is copied into a new
    `PunctuationHelperForParatext` folder there.
 4. Click **Open** when asked, and **Yes, I trust the authors** if asked.
@@ -194,7 +195,7 @@ python -m pytest -q
 
 The first line says whether PyTorch will use the GPU (if you have one and it says "no GPU", the CPU version
 of PyTorch got installed: run the `cu128` command again with `--force-reinstall` added). The second runs
-the repository's tests; it should end with something like `8 passed, 1 skipped` (the skipped test needs
+the repository's tests; it should end with something like `9 passed, 1 skipped` (the skipped test needs
 Node.js, which only developers of the helper pages need; you can ignore it).
 
 The base model (IndicBERTv2, about 1 GB) is downloaded automatically the first time you train.
@@ -216,7 +217,7 @@ code. Then edit it:
 |---|---|
 | `project` | the Paratext project folder |
 | `training` | the books whose punctuation you want the models to learn (see below) |
-| `evaluate` | books/chapters within the 'training' set with particularly careful punctuation to measure accuracy on (leave it out, or `null`, to use all the training chapters) |
+| `evaluate` | books/chapters within the `training` set with particularly careful punctuation to measure accuracy on (leave it out, or `null`, to use all the training chapters; see below) |
 | `marks` | which characters are sentence ends, question marks, commas, and other marks to leave alone |
 | `insert` | the mark written for each kind |
 | `word_punctuation` | characters stripped off the edges of words (punctuation, quotes, brackets) |
@@ -232,8 +233,23 @@ code. Then edit it:
 - `MAT-REV` is every book from Matthew to Revelation that the project has;
 - `XXA 1-12 x3` counts those chapters three times, giving higher weights to the punctuation used in those chapters.
 
-For example `"training": "GEN EXO 1-20 RUT MAT-REV"` would make the training corpus the entire New Testament, plus the books of GEN, RUT and chapters 1-20 of EXO. 
-The example file has `"training": "MAT-REV"` and `"evaluate": null`, as examples since it's usually best to leave `evaluate` out.
+For example `"training": "GEN EXO 1-20 RUT MAT-REV"` would make the training corpus the entire New
+Testament, plus the books of GEN, RUT and chapters 1-20 of EXO. The example file has `"training": "MAT-REV"`
+and `"evaluate": null`, since it's usually best to leave `evaluate` out.
+
+**What `evaluate` is for.** In the `cv` runs, the models predict the `evaluate` chapters without having seen
+them, and how often those predictions were right sets how strong a suggestion must be to count as
+*certain* or *review*. So `evaluate` should be chapters that are also in `training`, punctuated the way you
+want the checked text to be, and enough of them (at least a few thousand words) for the numbers to mean
+something. For example, if the chapters most like what you'll be checking are XXA 1-12:
+
+```json
+"training": "MAT-REV XXA 1-12 x3",
+"evaluate": "XXA 1-12"
+```
+
+If some `evaluate` chapters aren't in `training`, `train` prints a warning: the final models would never
+learn from them, and the cross-validation would train on the same text five times.
 
 To help choose training books, list the project's books with how much punctuation each has:
 

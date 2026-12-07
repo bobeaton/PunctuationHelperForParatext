@@ -152,3 +152,12 @@ def test_book_selection_syntax():
     # the older dict form still works
     assert book_entries({"MRK": "1-2", "XXC": {"chapters": "5", "repeat": 2}}) == \
         [("MRK", {1, 2}, 1, True), ("XXC", {5}, 2, True)]
+
+
+def test_evaluate_outside_training_warns(cfg):
+    from punctuation.config import book_entries
+    from punctuation.train import collect, evaluate_warning
+    data = collect(cfg, book_entries("MAT"))
+    assert evaluate_warning(data, collect(cfg, book_entries("MAT 1"))) is None
+    w = evaluate_warning(data, collect(cfg, book_entries("MAT 1 MRK")))
+    assert w and "MRK" in w and "MAT" not in w.split("(")[1].split(")")[0]
