@@ -24,7 +24,9 @@ What you get:
 > IndicBERT v3 (`ai4bharat/IndicBERT-v3-270M`) also works: set `"base_model"` to it and
 > `"trust_remote_code": true`. In cross-validation on one Dogri project it was no more accurate than v2
 > (68% vs 69% of commas found at 85% precision; fewer sentence ends inside verses found), about 1.7x
-> slower on a CPU, and nearly filled an 8 GB GPU while training, so v2 stays the default.
+> slower on a CPU, and nearly filled an 8 GB GPU while training, so v2 stays the default. Unlike v2, v3
+> requires a Hugging Face account: sign in on its model page and accept its terms, create an access token
+> (Settings > Access Tokens, "Read" is enough), then run `hf auth login` in the terminal and paste the token.
 
 ---
 
@@ -198,7 +200,14 @@ of PyTorch got installed: run the `cu128` command again with `--force-reinstall`
 the repository's tests; it should end with something like `9 passed, 1 skipped` (the skipped test needs
 Node.js, which only developers of the helper pages need; you can ignore it).
 
-The base model (IndicBERTv2, about 1 GB) is downloaded automatically the first time you train.
+The base model (IndicBERTv2, about 1 GB) is downloaded automatically from Hugging Face the first time you
+train. No Hugging Face account is needed for it. Training prints some messages you can ignore: a warning
+about "unauthenticated requests" (no account), a "LOAD REPORT" table listing keys as UNEXPECTED and MISSING
+(normal: the base model's word-prediction layer is replaced by the punctuation layer being trained), and on
+Windows a warning about symlinks.
+
+If a cross-validation run (`--mode cv`) stops partway (for example because the internet connection dropped),
+run the same command again: it keeps the folds that finished and continues with the next one.
 
 ### Each time you come back
 
