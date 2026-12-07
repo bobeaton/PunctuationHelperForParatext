@@ -73,7 +73,9 @@ namespace PunctuationHelperPlugin
             }
         }
 
-        public IDataFileMerger GetMerger(IPluginHost host, string dataIdentifier) => throw new NotImplementedException();
+        // The highlighter keeps no data, but Paratext can ask any plugin in this assembly for the merger of the
+        // assembly's data (decisions.json): throwing here showed "A plugin failed to handle a problem that it caused".
+        public IDataFileMerger GetMerger(IPluginHost host, string dataIdentifier) => new DecisionsMerger();
 
         private sealed class AnnotationSource : IPluginAnnotationSource
         {
