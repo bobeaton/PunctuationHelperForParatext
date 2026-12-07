@@ -1,5 +1,6 @@
 """python -m punctuation <command> --config <project>.json ...
 
+  setup      a window for writing the settings file (and train-<name>.ps1) instead of editing JSON
   books      list the project's books with how much punctuation each has (to choose training books)
   train      --task sentence|comma --mode cv|final       fine-tune a model (cv = measure accuracy first)
   calibrate  probabilities and thresholds from the cv runs
@@ -37,8 +38,8 @@ def books(cfg):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m punctuation", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["books", "train", "calibrate", "suggest", "apply", "pages", "export", "install", "package"])
-    ap.add_argument("--config", required=True, help="the project's settings (JSON)")
+    ap.add_argument("command", choices=["setup", "books", "train", "calibrate", "suggest", "apply", "pages", "export", "install", "package"])
+    ap.add_argument("--config", help="the project's settings (JSON); for setup, a settings file to open")
     ap.add_argument("--task", choices=["sentence", "comma"])
     ap.add_argument("--mode", choices=["cv", "final"])
     ap.add_argument("--folds", help="cv: only these folds, e.g. 0,1")
@@ -55,6 +56,11 @@ def main(argv=None):
     ap.add_argument("--plugin", help="package: the plugin folder or zip (default: the local build, else the latest release)")
     ap.add_argument("--trust-remote-code", action="store_true", help="allow the base model's own code (IndicBERT v3)")
     a = ap.parse_args(argv)
+    if a.command == "setup":
+        from . import setup_ui
+        return setup_ui.run(a.config)
+    if not a.config:
+        ap.error(f"{a.command} needs --config")
     from .config import load_config
     cfg = load_config(a.config)
     if a.base_model:

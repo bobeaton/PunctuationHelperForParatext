@@ -179,3 +179,37 @@ def test_package_zip(cfg, tmp_path):
     assert {top + "models/" + f for f in MODEL_FILES} <= names
     cmd = (cfg.work / "PunctuationHelper-TST" / "Install.cmd").read_bytes()
     assert b'-Project "TST"' in cmd and b"\r\n" in cmd
+
+
+def test_setup_book_string():
+    from punctuation.setup_ui import entries_text, selection_from_text, settings_json, text_from_selection
+    from punctuation.config import BOOK_ORDER
+    canon = set(BOOK_ORDER[:66]) | {"XXA"}
+    # the selection in Paratext's book dialog -> the settings' syntax; runs of 3+ books become ranges
+    sel = ["GEN", "EXO", "RUT"] + BOOK_ORDER[39:66]
+    assert text_from_selection(sel, have=canon) == "GEN EXO RUT MAT-REV"
+    # chapters and repeats typed into the text are kept when books are clicked again
+    sel2, suffix = selection_from_text("GEN EXO 1-20 RUT MAT-REV XXA 1-3,7 x3", canon)
+    assert suffix == {"EXO": "1-20", "XXA": "1-3,7 x3"} and len(sel2) == 31
+    assert text_from_selection(sel2, suffix, canon) == "GEN EXO 1-20 RUT MAT-REV XXA 1-3,7 x3"
+    sel2.remove("ROM")
+    assert text_from_selection(sel2, suffix, canon) == "GEN EXO 1-20 RUT MAT-ACT 1CO-REV XXA 1-3,7 x3"
+    # a range skips books the project doesn't have, so a gap there doesn't split it
+    assert text_from_selection(["MAT", "MRK", "JHN"], have={"MAT", "MRK", "JHN"}) == "MAT-JHN"
+    assert text_from_selection(["MAT", "MRK", "JHN"], have=None) == "MAT MRK JHN"
+    # the older dict form -> string
+    assert entries_text({"MAT": "all", "MRK": "all", "LUK": "all", "XXC": {"chapters": "36-43,117-134", "repeat": 3}}) \
+        == "MAT-LUK XXC 36-43,117-134 x3"
+    with pytest.raises(ValueError):
+        selection_from_text("MAT Q7")
+    # invisible characters are written as \u escapes, and the file reads back the same
+    cfg = {"ignore_chars": "‍", "rules": [{"type": "comma_after", "words": ["a‍b"]}]}
+    s = settings_json(cfg)
+    assert "\u200d" in s and json.loads(s) == cfg
+
+
+def test_setup_training_script():
+    from punctuation.setup_ui import training_script
+    s = training_script("abc", {"work_dir": "work-ABC"})
+    assert "Invoke-Step train --config abc.json --task sentence --mode cv" in s
+    assert s.index("calibrate") < s.index("--task sentence --mode final")

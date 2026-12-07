@@ -7,3 +7,6 @@ __pycache__/
 bin/
 obj/
 .vs/
+# settings files and training scripts written by 'python -m punctuation setup'
+/*.json
+/train-*.ps1

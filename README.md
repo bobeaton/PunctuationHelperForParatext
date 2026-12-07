@@ -218,9 +218,33 @@ with `(.venv)`; if not, run `.venv\Scripts\Activate.ps1`. Then carry on with the
 
 ## 1. Describe the project
 
-Copy `examples/config.example.json` into the `PunctuationHelperForParatext` folder with a name of your own,
-e.g. `abc.json`, where `abc` might be the Paratext project's short name, the language name or its ISO
-code. Then edit it:
+The settings for a project go in a settings file, e.g. `abc.json`, where `abc` might be the Paratext
+project's short name, the language name or its ISO code. The easiest way to write it is the setup window:
+
+```
+python -m punctuation setup
+```
+
+Its tabs, from left to right:
+
+1. **Project**: choose the Paratext project from the list (or Browse to its folder), and check the settings
+   name, the work folder and the contact name.
+2. **Training books**: select books by clicking them, as in Paratext's own book dialogs (grey books aren't
+   in the project). The line below the list shows the selection the way the settings file writes it
+   (e.g. `GEN EXO RUT MAT-REV`), and you can edit it to add chapters or repeats (`GEN EXO 1-20 RUT
+   MAT-REV XXA 1-12 x3`, see *Choosing books* below). It also shows how many words are selected, and
+   **Book statistics** shows the commas and sentence ends per 100 words of each book. Click **Evaluate**
+   on the left to choose the `evaluate` chapters the same way.
+3. **Punctuation**: the marks (the defaults suit Devanagari scripts with the danda). **Show the punctuation
+   in the training books** lists every punctuation character in them with its count.
+4. **Rules** and 5. **Advanced**: see below; these rarely need changing.
+
+**Save** writes `abc.json` and `train-abc.ps1` (the training commands of [section 2](#2-train)) into the
+`PunctuationHelperForParatext` folder. To change the settings later, run `python -m punctuation setup
+--config abc.json` (or use **Open existing settings...** on the first tab) and Save again.
+
+You can also write the file by hand: copy `examples/config.example.json` into the
+`PunctuationHelperForParatext` folder with a name of your own and edit it. The settings are:
 
 | Setting | Meaning |
 |---|---|
@@ -277,6 +301,15 @@ Books with few commas per 100 words are probably not punctuated carefully yet. L
 ```
 
 ## 2. Train
+
+If you used the setup window, run the script it wrote (it runs the five commands below, and stops if one
+fails):
+
+```
+.\train-abc.ps1
+```
+
+Otherwise run the commands yourself:
 
 ```
 python -m punctuation train --config abc.json --task sentence --mode cv
@@ -543,8 +576,7 @@ including verse editing.
 
 ## Roadmap
 
-1. A setup screen for choosing the project and training books, instead of editing JSON.
-2. Using the plugin's answers (`decisions.json`) and the helper pages' `NN.decisions.json` when retraining,
+1. Using the plugin's answers (`decisions.json`) and the helper pages' `NN.decisions.json` when retraining,
    beyond the reviewed text itself (see [section 6](#6-retraining-after-the-translator-has-reviewed-chapters)):
    e.g. weighting the places the translator actually decided, and measuring the old models on those answers.
 
