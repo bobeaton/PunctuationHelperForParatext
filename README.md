@@ -491,6 +491,44 @@ What the translator does:
 
 `NN.html#preview` shows a page read-only, without file access.
 
+## 6. Retraining after the translator has reviewed chapters
+
+The training commands don't read the `decisions.json` files, and for the main benefit they don't need to.
+Every **Yes** in the plugin and every accepted change in a helper page edits the project's text, and every
+**No** leaves the text as it was. So the reviewed chapters already *are* the answers: carefully checked
+punctuation. The models learn from them by training on those chapters again. (The `decisions.json` files
+also record which places were looked at; using that is on the [roadmap](#roadmap).)
+
+It's worth retraining once a good number of chapters have been reviewed (say a few thousand words more
+than the models were trained on), especially chapters of the kind still to be checked.
+
+1. **Send/Receive** on the training computer, so it has the reviewed text (and close Paratext, or at least
+   those books).
+2. **Make a copy of the settings file** for the new models, e.g. `abc.json` -> `abc2.json`, and in the copy:
+   - add the reviewed chapters to `training`, counted extra (e.g. `x2`) if they are the kind of text still
+     to be checked: `"training": "MAT-REV XXA 1-12 x3"`;
+   - set `evaluate` to the reviewed chapters, since they now have the most trustworthy punctuation (see
+     [What `evaluate` is for](#1-describe-the-project));
+   - give it a **new `work_dir`**, e.g. `"work_dir": "work-ABC-2"`.
+
+   The new work folder matters: the `cv` runs resume from the results already in the work folder, so in the
+   old one they would skip folds and reuse results from the old text. It also keeps the old models for
+   comparison.
+3. **Train:** the five commands of [section 2](#2-train), with `--config abc2.json`.
+4. **Compare** what `calibrate` prints with the old run (for example in `work-ABC/log.txt`, if you saved it):
+   more commas found at the *certain* level and higher precision mean the new models are better. If they
+   aren't, keep the old ones.
+5. **Install the new models:** [4a](#4a-export-the-models-for-use-in-the-paratext-plugin) (`export`) and
+   [4b](#4b-install-the-plugin-and-the-models) (`package`) with `--config abc2.json`, then give the new zip
+   to the team as in [4d](#4d-team-members-computers). The plugin itself doesn't need rebuilding. On the
+   training computer, if the plugin is already installed, `python -m punctuation install --config abc2.json`
+   is enough.
+6. **Helper pages** (if you use them): make new pages ([5b](#5b-helper-pages)) only for chapters that
+   haven't been reviewed yet. A reviewed chapter's text is already checked, and its saved
+   `NN.decisions.json` belongs to the page it was made with.
+
+From then on use `abc2.json` (the plugin and the pages don't know which settings file made the models).
+
 ---
 
 ## Tests
@@ -506,8 +544,9 @@ including verse editing.
 ## Roadmap
 
 1. A setup screen for choosing the project and training books, instead of editing JSON.
-2. Learning from the plugin's answers (`decisions.json`) and the helper pages' `NN.decisions.json` when
-   retraining.
+2. Using the plugin's answers (`decisions.json`) and the helper pages' `NN.decisions.json` when retraining,
+   beyond the reviewed text itself (see [section 6](#6-retraining-after-the-translator-has-reviewed-chapters)):
+   e.g. weighting the places the translator actually decided, and measuring the old models on those answers.
 
 ## License
 
