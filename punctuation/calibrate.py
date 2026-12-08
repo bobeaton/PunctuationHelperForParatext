@@ -139,6 +139,15 @@ def run(cfg):
     rmin = cfg["comma"]["review_min_prob"]
     m = p >= rmin
     print(f"  review  p>={rmin:.2f}: {int(m.sum())} suggested, precision {(Y[m] == 1).mean() if m.any() else 0:.2f}")
+    if tc < rmin:
+        below = int(((p >= tc) & (p < rmin)).sum())
+        print(f"  Warning: commas are already certain from p>={tc:.2f}, below comma.review_min_prob ({rmin:.2f}). "
+              f"Commas are only suggested from {rmin:.2f}, so every comma added is 'certain' (there is no review "
+              f"level for adding commas), and the {below} places from {tc:.2f} to {rmin:.2f} aren't suggested. "
+              f"Lower \"review_min_prob\" in the settings' \"comma\" (e.g. to {max(round(tc / 2, 2), 0.01):.2f}; "
+              f"'Comma review from' on the Advanced tab of 'python -m punctuation setup') and run calibrate "
+              f"again. (Removing a comma is never suggested above review_min_prob, so lowering it can also mean "
+              f"fewer suggestions to remove commas: see the 'remove ,' lines below.)", flush=True)
     pc = p[Y == 1]
     rc, rr = (min(_remove_below(pc, rem_c), rmin), min(_remove_below(pc, rem_r), rmin))
     for name, t in (("certain", rc), ("review", rr)):
