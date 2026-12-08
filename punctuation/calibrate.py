@@ -17,6 +17,8 @@ adding a comma is suggested for review from comma.review_min_prob; removing one 
 threshold that is at most comma.review_min_prob.
 """
 import csv
+import os
+import sys
 import json
 
 import numpy as np
@@ -74,6 +76,53 @@ def _remove_below(p_marks, rate):
     v = np.sort(np.asarray(p_marks))
     k = int(rate * len(v))
     return float(v[k]) if k < len(v) else 1.0
+
+
+def _band(p, ok, lo, hi):
+    """-> (suggestions with lo <= p < hi, how many of them are right)"""
+    m = (p >= lo) & (p < hi)
+    return int(m.sum()), int(ok[m].sum())
+
+
+def _shout(text):
+    """Bold yellow in a terminal (plain when the output goes to a file)."""
+    if not sys.stdout.isatty():
+        return text
+    os.system("")                       # turns on colours in the Windows console
+    return f"\033[1;93m{text}\033[0m"
+
+
+def _suggest_review_min(p, ok, tc, rmin, want_r, pc, rr_free, rr):
+    """Print a value of comma.review_min_prob to try: the lowest at which the comma suggestions between it
+    and the certain threshold (the review level) are still right at least precision.review of the time."""
+    lo = p < tc
+    order = np.argsort(-p[lo])
+    pb, okb = p[lo][order], ok[lo][order]
+    prec = np.cumsum(okb) / np.arange(1, len(pb) + 1)
+    good = np.where(prec >= want_r)[0]
+    sugg = round(float(pb[good.max()]), 2) if len(good) else round(tc, 2)
+    sugg = min(max(sugg, 0.01), round(tc, 2))
+    if abs(sugg - rmin) < 0.02:
+        return
+    print()
+    print(_shout(f'  >>> SUGGESTION: in the settings file, change "review_min_prob" in "comma" from {rmin:.2f} '
+                 f'to {sugg:.2f}, then run calibrate again. <<<'))
+    print("      (In 'python -m punctuation setup' it's 'Comma review from' on the Advanced tab.)")
+    if sugg >= tc - 0.005:
+        nb, rb = _band(p, ok, rmin, tc) if rmin < tc else (0, 0)
+        print(f"      Below the certain level (p {tc:.2f}) fewer than {want_r:.0%} (precision.review) of added commas "
+              f"would be right" + (f": now {nb} suggestions there, only {rb} right" if nb else "") +
+              ". So suggest adding commas only at the certain level.")
+    else:
+        nb, rb = _band(p, ok, sugg, tc)
+        print(f"      Then commas from {sugg:.2f} to {tc:.2f} are suggested for review: {nb} suggestions, {rb} right "
+              f"({rb / max(nb, 1):.0%}; precision.review asks for {want_r:.0%}).")
+    new_rr = min(rr_free, sugg)
+    if abs(new_rr - rr) >= 0.005:
+        print(f"      Suggestions to remove a comma (review) would then be from p<{new_rr:.2f} instead of p<{rr:.2f}, "
+              f"contradicting {int((pc < new_rr).sum())} instead of {int((pc < rr).sum())} of {len(pc)} existing "
+              "commas (it is never above review_min_prob).")
+    print()
 
 
 def _rows(path):
@@ -139,19 +188,20 @@ def run(cfg):
     rmin = cfg["comma"]["review_min_prob"]
     m = p >= rmin
     print(f"  review  p>={rmin:.2f}: {int(m.sum())} suggested, precision {(Y[m] == 1).mean() if m.any() else 0:.2f}")
-    if tc < rmin:
-        below = int(((p >= tc) & (p < rmin)).sum())
-        print(f"  Warning: commas are already certain from p>={tc:.2f}, below comma.review_min_prob ({rmin:.2f}). "
-              f"Commas are only suggested from {rmin:.2f}, so every comma added is 'certain' (there is no review "
-              f"level for adding commas), and the {below} places from {tc:.2f} to {rmin:.2f} aren't suggested. "
-              f"Lower \"review_min_prob\" in the settings' \"comma\" (e.g. to {max(round(tc / 2, 2), 0.01):.2f}; "
-              f"'Comma review from' on the Advanced tab of 'python -m punctuation setup') and run calibrate "
-              f"again. (Removing a comma is never suggested above review_min_prob, so lowering it can also mean "
-              f"fewer suggestions to remove commas: see the 'remove ,' lines below.)", flush=True)
+    if rmin < tc:
+        nb, rb = _band(p, Y == 1, rmin, tc)
+        print(f"          of which {rmin:.2f} to {tc:.2f} (the review level): {nb} suggested, {rb} right "
+              f"({rb / max(nb, 1):.0%})")
+    elif tc < rmin:
+        print(f"  Note: commas are already certain from p>={tc:.2f}, below comma.review_min_prob ({rmin:.2f}), so "
+              f"there is no review level for adding commas, and the {_band(p, Y == 1, tc, rmin)[0]} places from "
+              f"{tc:.2f} to {rmin:.2f} aren't suggested.")
     pc = p[Y == 1]
-    rc, rr = (min(_remove_below(pc, rem_c), rmin), min(_remove_below(pc, rem_r), rmin))
+    rr_free = _remove_below(pc, rem_r)
+    rc, rr = (min(_remove_below(pc, rem_c), rmin), min(rr_free, rmin))
     for name, t in (("certain", rc), ("review", rr)):
         print(f"  remove , {name:7} p<{t:.2f}: contradicts {int((pc < t).sum())} of {len(pc)} existing commas")
+    _suggest_review_min(p, Y == 1, tc, rmin, want_r, pc, rr_free, rr)
     lr = LogisticRegression(max_iter=3000).fit(X, Y)
     out["comma"] = {"coef": lr.coef_[0].tolist(), "intercept": float(lr.intercept_[0]), "certain": tc,
                     "review": rmin, "remove_review": rr, "remove_certain": rc}

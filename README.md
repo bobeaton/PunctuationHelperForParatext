@@ -324,6 +324,9 @@ They can be stopped and restarted: finished folds are kept. `calibrate` prints h
 the precision and recall per mark, how many commas the *certain* suggestions would find, and how many of the
 existing marks the removal suggestions would contradict. A threshold of 1.01 means "never": that kind of
 suggestion isn't made (or never counts as *certain*) because the models weren't accurate enough.
+If it prints a **>>> SUGGESTION** for `review_min_prob` (where suggestions to add a comma start: it sets how
+many less certain commas are offered for review), change that setting as it says and run `calibrate` again
+(only `calibrate`: nothing needs retraining).
 
 ## 3. Try the suggestions
 
