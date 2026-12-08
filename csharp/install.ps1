@@ -50,8 +50,12 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
     Write-Host "Asking for administrator rights to write to $Paratext\plugins ..."
-    $argList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$PSCommandPath`"", "-Source", "`"$Source`"", "-Paratext", "`"$Paratext`"")
-    if ($Models) { $argList += @("-Models", "`"$Models`"", "-Project", "`"$Project`"") }
+    # quoted for the new command line. A trailing backslash (the registry's "C:\Program Files\Paratext 9\") would
+    # escape the closing quote and swallow the arguments after it, so -Models and -Project never arrived.
+    function Format-Arg($s) { '"' + $s.TrimEnd('\') + '"' }
+    $argList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Format-Arg $PSCommandPath),
+                 "-Source", (Format-Arg $Source), "-Paratext", (Format-Arg $Paratext))
+    if ($Models) { $argList += @("-Models", (Format-Arg $Models), "-Project", (Format-Arg $Project)) }
     try { Start-Process powershell -Verb RunAs -Wait -ArgumentList $argList }
     catch { Stop-Install "The install needs administrator rights, and they weren't given." }
     exit
