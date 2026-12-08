@@ -188,11 +188,11 @@ def run(cfg):
     rmin = cfg["comma"]["review_min_prob"]
     m = p >= rmin
     print(f"  review  p>={rmin:.2f}: {int(m.sum())} suggested, precision {(Y[m] == 1).mean() if m.any() else 0:.2f}")
-    if rmin < tc:
+    if rmin < tc - 0.005:
         nb, rb = _band(p, Y == 1, rmin, tc)
         print(f"          of which {rmin:.2f} to {tc:.2f} (the review level): {nb} suggested, {rb} right "
               f"({rb / max(nb, 1):.0%})")
-    elif tc < rmin:
+    elif tc < rmin - 0.005:
         print(f"  Note: commas are already certain from p>={tc:.2f}, below comma.review_min_prob ({rmin:.2f}), so "
               f"there is no review level for adding commas, and the {_band(p, Y == 1, tc, rmin)[0]} places from "
               f"{tc:.2f} to {rmin:.2f} aren't suggested.")
