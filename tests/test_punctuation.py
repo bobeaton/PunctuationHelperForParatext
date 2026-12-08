@@ -213,3 +213,23 @@ def test_setup_training_script():
     s = training_script("abc", {"work_dir": "work-ABC"})
     assert "Invoke-Step train --config abc.json --task sentence --mode cv" in s
     assert s.index("calibrate") < s.index("--task sentence --mode final")
+
+
+def test_setup_calibrate_check(tmp_path):
+    from punctuation.config import training_fingerprint, _merge, DEFAULTS
+    from punctuation.setup_ui import calibrate_check
+    opened = {"project": "C:/P/ABC", "training": {"MAT": "all", "MRK": "all", "LUK": "all"}, "work_dir": "w"}
+    now = dict(opened, project="C:\P\ABC\\", training="MAT-LUK", precision={"certain": 0.9, "review": 0.5})
+    ok, msg = calibrate_check(now, tmp_path, opened, "abc")
+    assert not ok and "train-abc.ps1" in msg                       # no cv results yet
+    for t in ("sentence", "comma"):
+        (tmp_path / f"cv_{t}.csv").write_text("x")
+    assert calibrate_check(now, tmp_path, opened)[0]                # only a calibrate setting changed
+    ok, msg = calibrate_check(dict(now, training="MAT-JHN"), tmp_path, opened)
+    assert not ok and "training books" in msg
+    assert not calibrate_check(now, tmp_path, None)[0]              # can't tell what the cv runs used
+    # what the cv runs recorded wins over the file as opened
+    (tmp_path / "cv_settings.json").write_text(json.dumps(training_fingerprint(_merge(DEFAULTS, dict(now, training="MAT-JHN")))))
+    assert calibrate_check(dict(now, training="MAT MRK LUK JHN"), tmp_path, opened)[0]
+    ok, msg = calibrate_check(now, tmp_path, opened)
+    assert not ok and "the cv runs" in msg

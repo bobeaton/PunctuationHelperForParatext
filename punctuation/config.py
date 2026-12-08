@@ -155,3 +155,23 @@ def book_entries(spec):
         else:
             out.append((book.upper(), parse_chapters(v), 1, True))
     return out
+
+
+# settings that change the cross-validation results (so changing one needs retraining, not just calibrate)
+TRAINING_KEYS = ("project", "training", "evaluate", "base_model", "trust_remote_code", "marks", "word_punctuation",
+                 "ignore_chars", "training_params")
+
+
+def training_fingerprint(cfg):
+    """The settings that the cv runs depend on, in a form that compares equal however they were written
+    (book lists as string or dict, path separators); JSON-ready. cfg: settings merged with DEFAULTS."""
+    def books(spec):
+        return [[b, sorted(c) if c is not None else None, r] for b, c, r, _ in book_entries(spec)] if spec else None
+    fp = {k: cfg.get(k, DEFAULTS.get(k)) for k in TRAINING_KEYS}
+    fp["project"] = str(fp["project"] or "").replace("\\", "/").rstrip("/").lower()
+    fp["training"], fp["evaluate"] = books(fp["training"]), books(fp["evaluate"])
+    return json.loads(json.dumps(fp))
+
+
+def fingerprint_file(cfg):
+    return Path(cfg["work_dir"]) / "cv_settings.json"

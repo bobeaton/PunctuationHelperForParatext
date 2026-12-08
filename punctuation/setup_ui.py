@@ -8,7 +8,9 @@ repository folder.
 The book-list logic (text_from_selection / selection_from_text / entries_text) has no GUI code, so it
 can be tested on its own.
 """
+import contextlib
 import json
+import queue
 import re
 import threading
 import unicodedata
@@ -16,7 +18,7 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
-from .config import BOOK_ORDER, DEFAULTS, book_entries, parse_books
+from .config import BOOK_ORDER, DEFAULTS, TRAINING_KEYS, _merge, book_entries, parse_books, training_fingerprint
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -271,6 +273,43 @@ Write-Host "  python -m punctuation package --config {conf}"
 
 
 # ---------------------------------------------------------------------------------------------------------
+# Re-running calibrate
+
+SETTING_NAMES = {"project": "the project (tab 1)", "training": "the training books (tab 2)",
+                 "evaluate": "the evaluate chapters (tab 2)", "base_model": "the base model",
+                 "trust_remote_code": "trust_remote_code", "marks": "the punctuation marks (tab 3)",
+                 "word_punctuation": "the word punctuation (tab 3)", "ignore_chars": "the ignore characters (tab 3)",
+                 "training_params": "epochs / learning rate / batch size / folds"}
+
+
+def calibrate_check(cfg, work, opened=None, name="<name>"):
+    """Can calibrate be re-run for these settings without retraining? -> (yes/no, message).
+    It needs the cv results in `work`, made with the same training settings: those recorded by the cv runs
+    (cv_settings.json), or else those of the settings file as it was opened (`opened`)."""
+    work = Path(work)
+    missing = [f"cv_{t}.csv" for t in ("sentence", "comma") if not (work / f"cv_{t}.csv").exists()]
+    if missing:
+        return False, (f"There are no cross-validation results in {work} yet ({', '.join(missing)} missing): run "
+                       f"train-{name}.ps1 first. Calibrate uses the results of its 'cv' steps.")
+    now = training_fingerprint(_merge(DEFAULTS, cfg))
+    recorded = work / "cv_settings.json"
+    if recorded.exists():
+        then, since = json.loads(recorded.read_text(encoding="utf-8")), "the cv runs"
+    elif opened:
+        then, since = training_fingerprint(_merge(DEFAULTS, opened)), "the settings file as it was opened"
+    else:
+        return False, (f"Can't tell which settings the cv results in {work} were made with: open the settings "
+                       "file they were trained with (tab 1).")
+    changed = [SETTING_NAMES[k] for k in TRAINING_KEYS if now.get(k) != then.get(k)]
+    if changed:
+        return False, (f"Changed since {since}: {', '.join(changed)}. That needs retraining, not just calibrate: "
+                       f"Save, then run train-{name}.ps1 (with a new work folder, see README section 6).")
+    return True, (f"Ready: calibrate can be re-run with the settings above (no retraining). It uses the cv results in "
+                  f"{work}" + ("." if recorded.exists() else ", assuming they were made with the settings file as "
+                                                             "it was opened."))
+
+
+# ---------------------------------------------------------------------------------------------------------
 # The window
 
 INTRO = """This window writes the settings file that the training and suggestion commands use, instead of \
@@ -310,18 +349,21 @@ def run(config=None):
     st = {
         "loaded": {},             # the settings file as read (unknown keys are kept on save)
         "loaded_path": None,
+        "opened": None,           # the settings file as it was opened (not updated by Save)
         "have": None,             # set of the project's books (None = no project chosen)
         "stats": {},              # scan_project result
         "scan_id": 0,
         "suffix": {"training": {}, "evaluate": {}},
         "updating": False,
+        "scanning": False,        # counting the project's words in the background
+        "after_scan": [],         # what to do when that's done (e.g. show the book statistics)
     }
     v = {k: tk.StringVar() for k in (
         "project", "name", "work_dir", "contact", "training", "evaluate", "target",
         "m_sentence", "m_question", "m_comma", "m_other", "i_sentence", "i_question", "i_comma",
         "word_punctuation", "ignore_chars", "base_model", "p_certain", "p_review", "r_certain", "r_review",
         "review_min_prob", "epochs", "lr", "batch_size", "folds", "status", "train_info", "eval_info",
-        "saveto")}
+        "saveto", "cal_info")}
     v["target"].set("training")
 
     nb = ttk.Notebook(root)
@@ -503,10 +545,20 @@ def run(config=None):
                 msg += f"   ⚠ {len(outside)} of these chapters aren't in the training set"
         v["eval_info"].set(msg or "(all the training chapters)")
 
+    def when_counted(fn, what):
+        """run fn now if the books have been counted, else when they have (with a wait cursor meanwhile)"""
+        if st["stats"]:
+            fn()
+        elif st["scanning"]:
+            st["after_scan"].append(fn)
+            v["status"].set(f"{what}: still counting the words, one moment...")
+        else:
+            messagebox.showinfo(what, "Choose a project first (tab 1).")
+
     def book_stats():
-        if not st["stats"]:
-            messagebox.showinfo("Book statistics", "Choose a project first (and wait for the words to be counted).")
-            return
+        when_counted(show_book_stats, "Book statistics")
+
+    def show_book_stats():
         w = tk.Toplevel(root)
         w.title("Books: words and punctuation")
         cols = ("book", "chapters", "words", "commas", "ends")
@@ -555,7 +607,8 @@ def run(config=None):
         row=8, column=1, columnspan=2, sticky="w", pady=(12, 2))
     label(t3, "characters removed from words before the models see them (the text itself isn't changed)",
           foreground="#555").grid(row=9, column=1, columnspan=3, sticky="w")
-    ttk.Button(t3, text="Show the punctuation in the training books", command=lambda: show_chars()).grid(
+    ttk.Button(t3, text="Show the punctuation in the training books",
+               command=lambda: when_counted(show_chars, "Punctuation")).grid(
         row=10, column=1, columnspan=2, sticky="w", pady=(16, 4))
     chars_box = tk.Text(t3, height=9, width=90, font=("Segoe UI", 11), wrap="word")
     chars_box.grid(row=11, column=0, columnspan=4, sticky="nsew")
@@ -564,9 +617,6 @@ def run(config=None):
 
     def show_chars():
         chars_box.delete("1.0", "end")
-        if not st["stats"]:
-            chars_box.insert("end", "Choose a project first (and wait for the words to be counted).")
-            return
         try:
             sel, _ = selection_from_text(v["training"].get(), st["have"])
         except ValueError:
@@ -618,6 +668,106 @@ def run(config=None):
         ttk.Label(t5, text=t + ":").grid(row=r, column=0, sticky="w", pady=3)
         ttk.Entry(t5, textvariable=v[k], width=wd).grid(row=r, column=1, sticky="w", padx=(0, 10))
         label(t5, hint, wrap=520, foreground="#555").grid(row=r, column=2, sticky="w")
+    cal = ttk.LabelFrame(t5, text="Run calibrate again (no retraining)", padding=8)
+    cal.grid(row=len(adv) + 1, column=0, columnspan=3, sticky="nsew", pady=(16, 0))
+    t5.rowconfigure(len(adv) + 1, weight=1)
+    t5.columnconfigure(2, weight=1)
+    label(cal, "Calibrate turns the cross-validation results into the thresholds for 'certain' and 'review'. After "
+               "changing the precision, removal or 'Comma review from' settings above, only calibrate needs to run "
+               "again (it takes seconds), not the training.", wrap=840).grid(row=0, column=0, columnspan=2, sticky="w")
+    label(cal, "", wrap=840, textvariable=v["cal_info"], foreground="#555").grid(
+        row=1, column=0, columnspan=2, sticky="w", pady=(6, 6))
+    cal_btn = ttk.Button(cal, text="Save and run calibrate", command=lambda: run_calibrate())
+    cal_btn.grid(row=2, column=0, sticky="w")
+    cal_box = tk.Text(cal, height=10, font=("Consolas", 10), wrap="word")
+    cal_box.grid(row=3, column=0, columnspan=2, sticky="nsew", pady=(6, 0))
+    cal_box.tag_configure("shout", foreground="#b35900", font=("Consolas", 10, "bold"))
+    cal.rowconfigure(3, weight=1)
+    cal.columnconfigure(1, weight=1)
+
+    def refresh_cal():
+        try:
+            name, cfg = collect()
+        except ValueError as e:
+            v["cal_info"].set(f"Not possible yet: {e}")
+            cal_btn.state(["disabled"])
+            return False
+        ok, msg = calibrate_check(cfg, REPO / cfg["work_dir"], st["opened"], name)
+        v["cal_info"].set(msg)
+        cal_btn.state(["!disabled"] if ok else ["disabled"])
+        return ok
+
+    def run_calibrate():
+        if not refresh_cal() or not save(quiet=True):
+            return
+        name = v["name"].get().strip()
+        path = REPO / f"{name}.json"
+        cal_box.delete("1.0", "end")
+        cal_btn.state(["disabled"])
+        busy(True)
+        q = queue.Queue()
+
+        class Out:
+            def write(self, text):
+                q.put(text)
+
+            def flush(self):
+                pass
+
+            def isatty(self):
+                return False
+
+        def work():
+            with contextlib.redirect_stdout(Out()):
+                try:
+                    from . import calibrate
+                    from .config import load_config
+                    cfg = load_config(path)
+                    calibrate.run(cfg)
+                    onnx = cfg.work / "onnx" / "punctuation.json"
+                    if onnx.exists():
+                        from .export import settings
+                        from .text import Marks
+                        onnx.write_text(json.dumps(settings(cfg, Marks(cfg)), ensure_ascii=False, indent=1),
+                                        encoding="utf-8")
+                        print(f"\nUpdated {onnx} with the new thresholds. For the plugin to use them:\n"
+                              f"  on this computer:     python -m punctuation install --config {name}.json\n"
+                              f"  for other computers:  python -m punctuation package --config {name}.json")
+                    else:
+                        print("\n(No exported models yet: 'export' will include these thresholds.)")
+                except BaseException as e:      # SystemExit from a missing file, etc.
+                    print(f"\nCalibrate failed: {e}")
+            q.put(None)
+
+        def poll():
+            done = False
+            while not q.empty():
+                text = q.get()
+                if text is None:
+                    done = True
+                    break
+                cal_box.insert("end", text)
+            if not done:
+                root.after(100, poll)
+                return
+            for i, line in enumerate(cal_box.get("1.0", "end").split("\n"), start=1):
+                if ">>>" in line:
+                    cal_box.tag_add("shout", f"{i}.0", f"{i}.end")
+            cal_box.see("end")
+            busy(False)
+            refresh_cal()
+            v["status"].set(f"Saved {name}.json and ran calibrate")
+
+        threading.Thread(target=work, daemon=True).start()
+        root.after(100, poll)
+
+    nb.bind("<<NotebookTabChanged>>", lambda e: refresh_cal() if nb.index("current") == 4 else None)
+
+    def busy(on):
+        """wait cursor while something runs in the background (nested calls are counted)"""
+        st["busy"] = st.get("busy", 0) + (1 if on else -1)
+        root.config(cursor="watch" if st["busy"] > 0 else "")
+        root.update_idletasks()
 
     # ---- buttons -------------------------------------------------------------------------------------
     bar = ttk.Frame(root, padding=(8, 0, 8, 8))
@@ -696,16 +846,26 @@ def run(config=None):
         def poll():
             if sid != st["scan_id"]:
                 return
+            if "stats" not in result and "error" not in result:
+                root.after(200, poll)
+                return
+            st["scanning"] = False
+            busy(False)
             if "stats" in result:
                 st["stats"] = result["stats"]
                 v["status"].set(f"{folder.name}: {len(st['have'])} books")
                 update_info()
-            elif "error" in result:
-                v["status"].set(f"Couldn't read the books: {result['error']}")
+                todo, st["after_scan"] = st["after_scan"], []
+                for fn in todo:
+                    fn()
             else:
-                root.after(200, poll)
+                st["after_scan"] = []
+                v["status"].set(f"Couldn't read the books: {result['error']}")
 
         v["status"].set(f"{folder.name}: counting words...")
+        if not st["scanning"]:
+            st["scanning"] = True
+            busy(True)
         threading.Thread(target=work, daemon=True).start()
         root.after(200, poll)
         for which in ("training", "evaluate"):
@@ -734,7 +894,7 @@ def run(config=None):
         except (OSError, ValueError) as e:
             messagebox.showerror("Open settings", f"Couldn't read {path}:\n{e}")
             return
-        st["loaded"], st["loaded_path"] = cfg, path
+        st["loaded"], st["loaded_path"], st["opened"] = cfg, path, cfg
         v["name"].set(path.stem)
         fill(cfg)
         wd = Path(cfg.get("work_dir") or "work")
@@ -799,16 +959,17 @@ def run(config=None):
         order = [k for k in DEFAULTS if k in cfg]
         return name, {k: cfg[k] for k in order + [k for k in cfg if k not in order]}
 
-    def save():
+    def save(quiet=False):
+        """-> True if saved"""
         try:
             name, cfg = collect()
         except ValueError as e:
             messagebox.showerror("Save", str(e))
-            return
+            return False
         path, script = REPO / f"{name}.json", REPO / f"train-{name}.ps1"
         if path.exists() and path != st["loaded_path"]:
             if not messagebox.askyesno("Save", f"{path.name} already exists. Replace it?"):
-                return
+                return False
         work = REPO / cfg["work_dir"]
         if (work / "cv_sentence.csv").exists() or (work / "models").exists():
             loaded = st["loaded"]
@@ -820,14 +981,16 @@ def run(config=None):
                                 "The cross-validation runs would reuse them, so with different books they'd "
                                 "mix old and new results. A new work folder (tab 1) is usually better "
                                 "(README section 6).\n\nSave with this work folder anyway?"):
-                    return
+                    return False
         path.write_text(settings_json(cfg), encoding="utf-8")
         script.write_text(training_script(name, cfg), encoding="utf-8-sig")   # BOM: Windows PowerShell 5
         st["loaded"], st["loaded_path"] = cfg, path
         v["status"].set(f"Saved {path.name} and {script.name}")
-        messagebox.showinfo("Saved", f"Saved\n  {path}\n  {script}\n\nTo train, run this in the VS Code "
-                                     f"terminal (in the PunctuationHelperForParatext folder):\n\n"
-                                     f"  .\\{script.name}")
+        if not quiet:
+            messagebox.showinfo("Saved", f"Saved\n  {path}\n  {script}\n\nTo train, run this in the VS Code "
+                                         f"terminal (in the PunctuationHelperForParatext folder):\n\n"
+                                         f"  .\\{script.name}")
+        return True
 
     # ---- start ---------------------------------------------------------------------------------------
     fill({})

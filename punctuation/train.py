@@ -6,11 +6,12 @@
 """
 import csv
 import gc
+import json
 
 import torch
 
 from . import model as M
-from .config import book_entries
+from .config import book_entries, fingerprint_file, training_fingerprint
 from .text import Marks, chapter_items, comma_input
 from .usfm import Project, chapter_spans
 
@@ -76,6 +77,10 @@ def run(cfg, task, mode, folds=None, max_steps=None):
     warning = evaluate_warning(data, ev)
     if warning:
         print(warning, flush=True)
+    # record the settings these cv results come from (the setup window checks them before re-running calibrate)
+    fp = fingerprint_file(cfg)
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    fp.write_text(json.dumps(training_fingerprint(cfg), ensure_ascii=False, indent=1), encoding="utf-8")
     chapters = sorted(ev)
     nf = tp["folds"]
     fold_of = {c: i % nf for i, c in enumerate(chapters)}

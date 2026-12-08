@@ -237,7 +237,11 @@ Its tabs, from left to right:
    on the left to choose the `evaluate` chapters the same way.
 3. **Punctuation**: the marks (the defaults suit Devanagari scripts with the danda). **Show the punctuation
    in the training books** lists every punctuation character in them with its count.
-4. **Rules** and 5. **Advanced**: see below; these rarely need changing.
+4. **Rules** and 5. **Advanced**: see below; these rarely need changing. After training, the Advanced tab
+   can also **Save and run calibrate** again, e.g. after changing the precision, removal or "Comma review
+   from" settings (or acting on a `calibrate` SUGGESTION): these don't need retraining. It's only offered when
+   the training results exist and nothing that would need retraining has changed. If the models were already
+   exported, it also updates their thresholds; then run `install` or `package` (section 4) again.
 
 **Save** writes `abc.json` and `train-abc.ps1` (the training commands of [section 2](#2-train)) into the
 `PunctuationHelperForParatext` folder. To change the settings later, run `python -m punctuation setup
