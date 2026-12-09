@@ -1,6 +1,8 @@
 numpy
 scikit-learn
 transformers>=4.40
+# onnx: used by 'export' to write the models for the Paratext plugin
+onnx
 # torch: install the build for your machine first (https://pytorch.org)
 torch
 pytest
