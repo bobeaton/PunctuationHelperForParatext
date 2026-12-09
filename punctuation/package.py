@@ -11,6 +11,9 @@ the plugin, the project's models (work/onnx) and Install.cmd (double-click; no P
 """
 import io
 import shutil
+import subprocess
+import sys
+import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -47,6 +50,32 @@ More: https://github.com/bobeaton/PunctuationHelperForParatext#readme
 """
 
 
+def _download(url, log):
+    """download url with Python; if that fails (e.g. its certificate check fails on a network that
+    inspects HTTPS), try again with PowerShell, which uses Windows' own certificate store"""
+    try:
+        with urllib.request.urlopen(url, timeout=120) as r:
+            return r.read()
+    except OSError as e:
+        first = e
+    if sys.platform != "win32":
+        raise SystemExit(f"Couldn't download {url}: {first}")
+    log(f"  Python couldn't download it ({first}); trying again with PowerShell")
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "plugin.zip"
+        cmd = ("$ProgressPreference = 'SilentlyContinue'; "
+               "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
+               f"Invoke-WebRequest -UseBasicParsing -Uri '{url}' -OutFile '{out}'")
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd],
+                           capture_output=True, text=True)
+        if r.returncode == 0 and out.exists():
+            return out.read_bytes()
+        raise SystemExit(f"Couldn't download {url}\n  Python: {first}\n"
+                         f"  PowerShell: {(r.stderr or r.stdout).strip()}\n"
+                         "Download it with a browser and run: python -m punctuation package --config <file> "
+                         "--plugin <the downloaded zip>")
+
+
 def _plugin(dst, source, log):
     """copy the plugin into dst: from source (a folder or .zip), the local build, or the latest GitHub release"""
     src = Path(source) if source else (LOCAL_PLUGIN if (LOCAL_PLUGIN / "PunctuationHelperForParatext.ptxplg").exists() else None)
@@ -59,8 +88,7 @@ def _plugin(dst, source, log):
         log(f"plugin: {src}")
     else:
         log(f"plugin: downloading {RELEASE_ZIP}")
-        with urllib.request.urlopen(RELEASE_ZIP) as r:
-            data = r.read()
+        data = _download(RELEASE_ZIP, log)
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         z.extractall(dst)
     if not (dst / "PunctuationHelperForParatext.ptxplg").exists():
