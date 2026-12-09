@@ -23,6 +23,17 @@ from .config import (BOOK_ORDER, DEFAULTS, _merge, book_entries, calibration_set
 
 REPO = Path(__file__).resolve().parent.parent
 
+
+def python_exe():
+    """The Python to run the steps with: the repo's .venv one if there is one (the window may have been
+    started with another Python that has no torch or scikit-learn), else the one running this window."""
+    import sys
+    for rel in (".venv/Scripts/python.exe", ".venv/bin/python"):
+        exe = REPO / rel
+        if exe.exists():
+            return str(exe)
+    return sys.executable
+
 OT = "GEN EXO LEV NUM DEU JOS JDG RUT 1SA 2SA 1KI 2KI 1CH 2CH EZR NEH EST JOB PSA PRO ECC SNG ISA JER LAM EZK " \
      "DAN HOS JOL AMO OBA JON MIC NAM HAB ZEP HAG ZEC MAL".split()
 NT = "MAT MRK LUK JHN ACT ROM 1CO 2CO GAL EPH PHP COL 1TH 2TH 1TI 2TI TIT PHM HEB JAS 1PE 2PE 1JN 2JN 3JN JUD " \
@@ -944,7 +955,7 @@ def run(config=None):
                         "double-click Install.cmd.\n", "step")
             return
         args = steps[0] + ["--config", conf]
-        cmd = [sys.executable, "-u", "-m", "punctuation"] + args
+        cmd = [python_exe(), "-u", "-m", "punctuation"] + args
         log(f"\n=== python -m punctuation {' '.join(args)}   ({time.strftime('%H:%M')})\n", "step")
         run_info.set(f"Running: {' '.join(steps[0])} ...")
         env = dict(__import__("os").environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1")
@@ -991,6 +1002,9 @@ def run(config=None):
             run["proc"] = None
             if code != 0 and not run["stopped"]:
                 log(f"\nStopped: this step failed (exit code {code}; see the messages above).\n", "bad")
+                if "No module named" in log_box.get("1.0", "end")[-3000:]:
+                    log(f"A Python package is missing for {python_exe()}. Set up the .venv folder and run "
+                        "'pip install -r requirements.txt' in it (see 'Getting started' in the README).\n", "bad")
                 run_next([], conf, key, t_all)
                 return
             run_next(steps[1:], conf, key, t_all)
