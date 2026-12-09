@@ -174,4 +174,26 @@ def training_fingerprint(cfg):
 
 
 def fingerprint_file(cfg):
+    """{"settings": training_fingerprint, "done": [tasks whose cv runs finished]}, written by train --mode cv"""
     return Path(cfg["work_dir"]) / "cv_settings.json"
+
+
+def final_fingerprint(cfg):
+    """what the final models depend on (the training settings without 'evaluate')"""
+    fp = training_fingerprint(cfg)
+    fp.pop("evaluate")
+    return fp
+
+
+def calibration_settings(cfg):
+    """the settings calibrate uses besides the cv results (recorded in work/calibration_settings.json)"""
+    return json.loads(json.dumps({"precision": cfg["precision"], "removal": cfg["removal"],
+                                  "review_min_prob": cfg["comma"]["review_min_prob"]}))
+
+
+def plugin_settings(cfg):
+    """onnx/punctuation.json: everything the plugin needs besides the models (marks, rules, calibration)."""
+    return dict(project=Path(cfg["project"]).name, base_model=cfg["base_model"], marks=cfg["marks"],
+                insert=cfg["insert"], word_punctuation=cfg["word_punctuation"], ignore_chars=cfg["ignore_chars"],
+                rules=cfg["rules"],
+                calibration=json.loads((Path(cfg["work_dir"]) / "calibration.json").read_text(encoding="utf-8")))

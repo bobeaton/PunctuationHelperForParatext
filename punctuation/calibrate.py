@@ -24,6 +24,7 @@ import json
 import numpy as np
 from sklearn.linear_model import LogisticRegression
 
+from .config import calibration_settings
 from .text import NAMES
 
 
@@ -206,4 +207,5 @@ def run(cfg):
     out["comma"] = {"coef": lr.coef_[0].tolist(), "intercept": float(lr.intercept_[0]), "certain": tc,
                     "review": rmin, "remove_review": rr, "remove_certain": rc}
     cfg.calibration_file.write_text(json.dumps(out, indent=1), encoding="utf-8")
+    (cfg.work / "calibration_settings.json").write_text(json.dumps(calibration_settings(cfg), indent=1), encoding="utf-8")
     print(f"-> {cfg.calibration_file}")

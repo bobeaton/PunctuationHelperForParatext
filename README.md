@@ -237,11 +237,21 @@ Its tabs, from left to right:
    on the left to choose the `evaluate` chapters the same way.
 3. **Punctuation**: the marks (the defaults suit Devanagari scripts with the danda). **Show the punctuation
    in the training books** lists every punctuation character in them with its count.
-4. **Rules** and 5. **Advanced**: see below; these rarely need changing. After training, the Advanced tab
-   can also **Save and run calibrate** again, e.g. after changing the precision, removal or "Comma review
-   from" settings (or acting on a `calibrate` SUGGESTION): these don't need retraining. It's only offered when
-   the training results exist and nothing that would need retraining has changed. If the models were already
-   exported, it also updates their thresholds; then run `install` or `package` (section 4) again.
+4. **Rules** and 5. **Advanced**: see below; these rarely need changing.
+6. **Train and install**: does sections 2 and 4 for you. It lists four steps, each with ✓ (up to date),
+   ● (needs doing, and why) or – (not possible yet):
+   - **Train the models**: the cross-validation runs, calibrate and the final models. It works out what's
+     needed: e.g. after a change of training books everything (the old results are moved into an `old-<date>`
+     folder in the work folder first), if the final models are missing only those, and if the training was
+     stopped it carries on where it stopped.
+   - **Run calibrate**: after changing the precision, removal or "Comma review from" settings (or acting on a
+     `calibrate` SUGGESTION). It takes seconds; no retraining.
+   - **Install on this computer** and **Make the zip for other computers**: prepare the models for the plugin
+     (`export`; only the settings file when just the rules, marks or thresholds changed) and then `install` or
+     `package`.
+
+   The output appears in the window as it runs (and in `run_log.txt` in the work folder); **Stop** stops it.
+   Each button saves the settings first.
 
 **Save** writes `abc.json` and `train-abc.ps1` (the training commands of [section 2](#2-train)) into the
 `PunctuationHelperForParatext` folder. To change the settings later, run `python -m punctuation setup
@@ -306,8 +316,8 @@ Books with few commas per 100 words are probably not punctuated carefully yet. L
 
 ## 2. Train
 
-If you used the setup window, run the script it wrote (it runs the five commands below, and stops if one
-fails):
+If you used the setup window, its **Train and install** tab does this (see [section 1](#1-describe-the-project)).
+Or run the script it wrote (it runs the five commands below, and stops if one fails):
 
 ```
 .\train-abc.ps1

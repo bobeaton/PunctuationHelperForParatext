@@ -7,7 +7,7 @@
   suggest    --book MAT [--chapters 1-5]                 suggestions -> work/suggestions_<BOOK>.csv
   apply      --book MAT [--levels certain] [--dry-run]   write suggestions into the book (Paratext closed)
   pages      --book MAT [--chapters ..] [--orig <file>]  helper pages -> <project>/shared/PunctuationHelper/<BOOK>
-  export     the trained models as ONNX (for the Paratext plugin) -> work/onnx
+  export     [--settings-only]   the trained models as ONNX (for the Paratext plugin) -> work/onnx
   install    copy work/onnx to <project>/local/PunctuationHelper, where the plugin looks for the models
   package    [--plugin <folder or zip>]   plugin + models + Install.cmd -> work/PunctuationHelper-<project>.zip
 """
@@ -54,6 +54,8 @@ def main(argv=None):
     ap.add_argument("--base-model", help="override the config's base_model (e.g. to compare models)")
     ap.add_argument("--work-dir", help="override the config's work_dir")
     ap.add_argument("--plugin", help="package: the plugin folder or zip (default: the local build, else the latest release)")
+    ap.add_argument("--settings-only", action="store_true",
+                    help="export: only rewrite onnx/punctuation.json (marks, rules, calibration), not the models")
     ap.add_argument("--trust-remote-code", action="store_true", help="allow the base model's own code (IndicBERT v3)")
     a = ap.parse_args(argv)
     if a.command == "setup":
@@ -94,7 +96,7 @@ def main(argv=None):
         pages.run(cfg, book, a.chapters, a.suggestions, a.orig, a.out)
     elif a.command == "export":
         from . import export
-        export.run(cfg)
+        export.run(cfg, settings_only=a.settings_only)
     elif a.command == "install":
         from . import export
         export.install(cfg)

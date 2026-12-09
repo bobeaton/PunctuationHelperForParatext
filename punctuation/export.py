@@ -23,6 +23,7 @@ import numpy as np
 import torch
 
 from . import model as M
+from .config import book_entries, plugin_settings
 from .text import Marks, chapter_items, comma_input
 from .usfm import Project, chapter_spans
 
@@ -133,11 +134,9 @@ def export_model(cfg, task, marks, chars, log=print):
     log(f"{task}: -> {onnx_path} ({onnx_path.stat().st_size / 2**20:.0f} MB)")
 
 
-def settings(cfg, marks):
+def settings(cfg, marks=None):
     """punctuation.json: everything else the plugin needs (marks, rules, calibration)."""
-    return dict(project=cfg.project_dir.name, base_model=cfg["base_model"], marks=cfg["marks"], insert=cfg["insert"],
-                word_punctuation=cfg["word_punctuation"], ignore_chars=cfg["ignore_chars"], rules=cfg["rules"],
-                calibration=json.loads(cfg.calibration_file.read_text(encoding="utf-8")))
+    return plugin_settings(cfg)
 
 
 def _item(it, off):
@@ -146,7 +145,8 @@ def _item(it, off):
                 ts=it["ts"] - off, cs=it["cs"] - off, ce=it["ce"] - off, te=it["te"] - off)
 
 
-def run(cfg, chapters=(("XXC", 44), ("XXC", 45), ("MAT", 5)), log=print):
+def run(cfg, chapters=(("XXC", 44), ("XXC", 45), ("MAT", 5)), log=print, settings_only=False):
+    """settings_only: just rewrite onnx/punctuation.json (after calibrate, or a change of rules or marks)"""
     import csv
     import tempfile
     from pathlib import Path
@@ -156,6 +156,16 @@ def run(cfg, chapters=(("XXC", 44), ("XXC", 45), ("MAT", 5)), log=print):
     out = cfg.work / "onnx"
     out.mkdir(parents=True, exist_ok=True)
     (out / "punctuation.json").write_text(json.dumps(settings(cfg, marks), ensure_ascii=False, indent=1), encoding="utf-8")
+    if settings_only:
+        log(f"-> {out / 'punctuation.json'}")
+        return
+    # test chapters (the C# check compares its results with Python's on them): the ones given that the
+    # project has, else the first two chapters of the first training book it has
+    have = proj.books()
+    chapters = [(b, c) for b, c in chapters if b in have]
+    if not chapters:
+        first = next(b for b, _, _, _ in book_entries(cfg["training"]) if b in have)
+        chapters = [(first, c) for c in sorted(chapter_spans(proj.read(first)[0]))[:2]]
     streams = []
     for book, ch in chapters:
         text, _ = proj.read(book)

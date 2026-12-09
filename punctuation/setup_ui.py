@@ -18,7 +18,8 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
-from .config import BOOK_ORDER, DEFAULTS, TRAINING_KEYS, _merge, book_entries, parse_books, training_fingerprint
+from .config import (BOOK_ORDER, DEFAULTS, _merge, book_entries, calibration_settings, final_fingerprint,
+                     parse_books, plugin_settings, training_fingerprint)
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -282,31 +283,151 @@ SETTING_NAMES = {"project": "the project (tab 1)", "training": "the training boo
                  "training_params": "epochs / learning rate / batch size / folds"}
 
 
-def calibrate_check(cfg, work, opened=None, name="<name>"):
-    """Can calibrate be re-run for these settings without retraining? -> (yes/no, message).
-    It needs the cv results in `work`, made with the same training settings: those recorded by the cv runs
-    (cv_settings.json), or else those of the settings file as it was opened (`opened`)."""
-    work = Path(work)
-    missing = [f"cv_{t}.csv" for t in ("sentence", "comma") if not (work / f"cv_{t}.csv").exists()]
-    if missing:
-        return False, (f"There are no cross-validation results in {work} yet ({', '.join(missing)} missing): run "
-                       f"train-{name}.ps1 first. Calibrate uses the results of its 'cv' steps.")
-    now = training_fingerprint(_merge(DEFAULTS, cfg))
-    recorded = work / "cv_settings.json"
-    if recorded.exists():
-        then, since = json.loads(recorded.read_text(encoding="utf-8")), "the cv runs"
-    elif opened:
-        then, since = training_fingerprint(_merge(DEFAULTS, opened)), "the settings file as it was opened"
-    else:
-        return False, (f"Can't tell which settings the cv results in {work} were made with: open the settings "
-                       "file they were trained with (tab 1).")
-    changed = [SETTING_NAMES[k] for k in TRAINING_KEYS if now.get(k) != then.get(k)]
+TASKS = ("sentence", "comma")
+MODEL_FILES = ["punctuation.json"] + [f"{t}/{n}" for t in TASKS for n in ("model.onnx", "vocab.txt", "model.json")]
+CALIBRATION_NAMES = {"precision": "precision (tab 5)", "removal": "removal (tab 5)",
+                     "review_min_prob": "'Comma review from' (tab 5)"}
+
+
+def _json(path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _newest(*paths):
+    """latest modification time of the files (and the files in the folders) given; 0 if none"""
+    m = 0
+    for p in map(Path, paths):
+        if p.is_file():
+            m = max(m, p.stat().st_mtime)
+        elif p.is_dir():
+            m = max([m] + [f.stat().st_mtime for f in p.rglob("*") if f.is_file()])
+    return m
+
+
+def _changes(now, then, names=SETTING_NAMES):
+    return [names.get(k, k) for k in now if now.get(k) != then.get(k)]
+
+
+def _same_file(a, b):
+    """b is a copy of a (install copies with the modification time)"""
+    return b.is_file() and a.stat().st_size == b.stat().st_size and abs(a.stat().st_mtime - b.stat().st_mtime) < 2
+
+
+def pipeline_status(cfg, opened=None):
+    """Which of train / calibrate / install / package need doing for these settings.
+    cfg: the settings (merged with DEFAULTS, work_dir absolute). opened: the settings file as it was opened, used
+    for work folders made before the steps recorded the settings they used.
+    -> {step: {"state": "ok" | "needed" | "blocked", "why": reason, "steps": [command arguments]}};
+       "train" also has "fresh": True when its old cross-validation results must be moved out of the way first."""
+    work = Path(cfg["work_dir"])
+    old = _merge(DEFAULTS, opened) if opened else None
+    out = {}
+    # ---- training: the cross-validation runs, then the final models
+    now = training_fingerprint(cfg)
+    cv_ok, why, fresh = True, "", False
+    have_cv = [t for t in TASKS if (work / f"cv_{t}.csv").exists()]
+    rec = _json(work / "cv_settings.json")
+    then, done = None, list(TASKS)
+    if rec is not None:
+        then, done = (rec["settings"], rec.get("done", [])) if "settings" in rec else (rec, list(TASKS))
+    elif old is not None:
+        then = training_fingerprint(old)
+    changed = _changes(now, then) if then is not None and have_cv else []
     if changed:
-        return False, (f"Changed since {since}: {', '.join(changed)}. That needs retraining, not just calibrate: "
-                       f"Save, then run train-{name}.ps1 (with a new work folder, see README section 6).")
-    return True, (f"Ready: calibrate can be re-run with the settings above (no retraining). It uses the cv results in "
-                  f"{work}" + ("." if recorded.exists() else ", assuming they were made with the settings file as "
-                                                             "it was opened."))
+        cv_ok, why, fresh = False, f"changed since the training: {', '.join(changed)}", True
+    elif len(have_cv) < len(TASKS) or set(TASKS) - set(done):
+        cv_ok = False
+        why = ("the models haven't been trained yet" if not have_cv
+               else "the training didn't finish (it carries on where it stopped)")
+    nowf = final_fingerprint(cfg)
+    need_final, final_why = [], ""
+    for t in TASKS:
+        d = work / "models" / t
+        if not (d / "config.json").exists():
+            need_final.append(t)
+            final_why = final_why or "the final models haven't been trained yet"
+            continue
+        rec = _json(d / "train_settings.json")
+        thenf = rec if rec is not None else (final_fingerprint(old) if old is not None else None)
+        ch = _changes(nowf, thenf) if thenf is not None else []
+        if ch:
+            need_final.append(t)
+            final_why = f"changed since the final models were trained: {', '.join(ch)}"
+    steps = []
+    if not cv_ok:
+        steps += [["train", "--task", t, "--mode", "cv"] for t in TASKS] + [["calibrate"]]
+    steps += [["train", "--task", t, "--mode", "final"] for t in need_final]
+    out["train"] = {"state": "needed" if steps else "ok", "why": why or final_why or "up to date",
+                    "steps": steps, "fresh": fresh}
+    # ---- calibrate
+    if not cv_ok:
+        out["calibrate"] = {"state": "blocked", "why": "train first (training runs calibrate too)", "steps": []}
+    else:
+        want, cal = calibration_settings(cfg), work / "calibration.json"
+        rec = _json(work / "calibration_settings.json")
+        thenc = rec if rec is not None else (calibration_settings(old) if old is not None else None)
+        if not cal.exists():
+            st, why = "needed", "calibrate hasn't run yet"
+        elif cal.stat().st_mtime < _newest(*(work / f"cv_{t}.csv" for t in TASKS)):
+            st, why = "needed", "the training results are newer than the last calibrate"
+        elif thenc is not None and thenc != want:
+            st, why = "needed", f"changed since calibrate ran: {', '.join(_changes(want, thenc, CALIBRATION_NAMES))}"
+        else:
+            st, why = "ok", "up to date"
+        out["calibrate"] = {"state": st, "why": why, "steps": [["calibrate"]]}
+    # ---- the models for the plugin (export), then install / package
+    first = "train" if steps else ("run calibrate" if out["calibrate"]["state"] != "ok" else None)
+    if first:
+        for k in ("install", "package"):
+            out[k] = {"state": "blocked", "why": f"{first} first", "steps": []}
+        return out
+    onnx = work / "onnx"
+    export, ewhy = [], ""
+    for t in TASKS:
+        f = onnx / t / "model.onnx"
+        if not f.exists() or f.stat().st_mtime < _newest(work / "models" / t):
+            export = [["export"]]
+            ewhy = ("the models haven't been prepared for the plugin yet" if not f.exists()
+                    else "the models have been trained again since they were prepared for the plugin")
+    if not export and _json(onnx / "punctuation.json") != json.loads(json.dumps(plugin_settings(cfg))):
+        export, ewhy = [["export", "--settings-only"]], "the punctuation settings, rules or thresholds have changed"
+    dst = Path(cfg["project"]) / "local" / "PunctuationHelper"
+    if export:
+        out["install"] = {"state": "needed", "why": ewhy, "steps": export + [["install"]]}
+    elif not (dst / "punctuation.json").exists():
+        out["install"] = {"state": "needed", "why": "not installed on this computer yet", "steps": [["install"]]}
+    elif not all(_same_file(onnx / f, dst / f) for f in MODEL_FILES):
+        out["install"] = {"state": "needed", "why": "the installed models are out of date", "steps": [["install"]]}
+    else:
+        out["install"] = {"state": "ok", "why": "up to date", "steps": [["install"]]}
+    from .package import LOCAL_PLUGIN
+    z = work / f"PunctuationHelper-{Path(cfg['project']).name}.zip"
+    if export:
+        out["package"] = {"state": "needed", "why": ewhy, "steps": export + [["package"]]}
+    elif not z.exists():
+        out["package"] = {"state": "needed", "why": "the zip hasn't been made yet", "steps": [["package"]]}
+    elif z.stat().st_mtime < _newest(*(onnx / f for f in MODEL_FILES), REPO / "csharp" / "install.ps1", LOCAL_PLUGIN):
+        out["package"] = {"state": "needed", "why": "the zip is older than the models or the installer",
+                          "steps": [["package"]]}
+    else:
+        out["package"] = {"state": "ok", "why": f"up to date: {z}", "steps": [["package"]]}
+    return out
+
+
+def move_old_results(work):
+    """Move the cross-validation and calibrate results out of the way (into work/old-<date>), so that new
+    training doesn't carry on from results made with other settings. -> the folder they went to."""
+    import time
+    work = Path(work)
+    dest = work / time.strftime("old-%Y%m%d-%H%M")
+    for name in ("cv_sentence.csv", "cv_comma.csv", "cv_settings.json", "calibration.json", "calibration_settings.json"):
+        if (work / name).exists():
+            dest.mkdir(parents=True, exist_ok=True)
+            (work / name).replace(dest / name)
+    return dest
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -317,10 +438,12 @@ editing JSON by hand. Go through the tabs from left to right, then click Save.
 
 Save writes two files into the PunctuationHelperForParatext folder:
   •  <name>.json, the settings (the file the commands' --config option names), and
-  •  train-<name>.ps1, the five training commands of README section 2. Run it in the VS Code terminal with \
-.\\train-<name>.ps1
+  •  train-<name>.ps1, the five training commands of README section 2 (to run them in the VS Code terminal \
+instead: .\\train-<name>.ps1).
 
-Paratext doesn't need to be closed for training: the books are only read."""
+Tab 6 then trains the models, installs them on this computer and makes a zip of them for other computers, \
+and shows which of those need doing again after a change. Paratext doesn't need to be closed for training: \
+the books are only read."""
 
 BOOKS_HELP = """Select the books whose punctuation the models should learn from (click a book to select or \
 deselect it). Grey books aren't in the project. The line below shows the selection the way the settings \
@@ -363,7 +486,7 @@ def run(config=None):
         "m_sentence", "m_question", "m_comma", "m_other", "i_sentence", "i_question", "i_comma",
         "word_punctuation", "ignore_chars", "base_model", "p_certain", "p_review", "r_certain", "r_review",
         "review_min_prob", "epochs", "lr", "batch_size", "folds", "status", "train_info", "eval_info",
-        "saveto", "cal_info")}
+        "saveto")}
     v["target"].set("training")
 
     nb = ttk.Notebook(root)
@@ -668,100 +791,229 @@ def run(config=None):
         ttk.Label(t5, text=t + ":").grid(row=r, column=0, sticky="w", pady=3)
         ttk.Entry(t5, textvariable=v[k], width=wd).grid(row=r, column=1, sticky="w", padx=(0, 10))
         label(t5, hint, wrap=520, foreground="#555").grid(row=r, column=2, sticky="w")
-    cal = ttk.LabelFrame(t5, text="Run calibrate again (no retraining)", padding=8)
-    cal.grid(row=len(adv) + 1, column=0, columnspan=3, sticky="nsew", pady=(16, 0))
-    t5.rowconfigure(len(adv) + 1, weight=1)
-    t5.columnconfigure(2, weight=1)
-    label(cal, "Calibrate turns the cross-validation results into the thresholds for 'certain' and 'review'. After "
-               "changing the precision, removal or 'Comma review from' settings above, only calibrate needs to run "
-               "again (it takes seconds), not the training.", wrap=840).grid(row=0, column=0, columnspan=2, sticky="w")
-    label(cal, "", wrap=840, textvariable=v["cal_info"], foreground="#555").grid(
-        row=1, column=0, columnspan=2, sticky="w", pady=(6, 6))
-    cal_btn = ttk.Button(cal, text="Save and run calibrate", command=lambda: run_calibrate())
-    cal_btn.grid(row=2, column=0, sticky="w")
-    cal_box = tk.Text(cal, height=10, font=("Consolas", 10), wrap="word")
-    cal_box.grid(row=3, column=0, columnspan=2, sticky="nsew", pady=(6, 0))
-    cal_box.tag_configure("shout", foreground="#b35900", font=("Consolas", 10, "bold"))
-    cal.rowconfigure(3, weight=1)
-    cal.columnconfigure(1, weight=1)
+    label(t5, "After changing the precision, removal or 'Comma review from' settings, run calibrate again on "
+              "the next tab (it takes seconds; no retraining).", wrap=820, foreground="#555").grid(
+        row=len(adv) + 1, column=0, columnspan=3, sticky="w", pady=(14, 0))
 
-    def refresh_cal():
-        try:
-            name, cfg = collect()
-        except ValueError as e:
-            v["cal_info"].set(f"Not possible yet: {e}")
-            cal_btn.state(["disabled"])
-            return False
-        ok, msg = calibrate_check(cfg, REPO / cfg["work_dir"], st["opened"], name)
-        v["cal_info"].set(msg)
-        cal_btn.state(["!disabled"] if ok else ["disabled"])
-        return ok
+    # ---- 6. Train and install ------------------------------------------------------------------------
+    t6 = tab("6. Train and install")
+    label(t6, "Bring the models up to date, from the top down. A ✓ means that step is up to date; ● means it "
+              "needs doing, for the reason given. Each button saves the settings first. Training takes a while "
+              "(on a laptop GPU, about an hour for 300,000 words); you can stop it and carry on later, and use "
+              "Paratext meanwhile.", wrap=860).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))
+    STEPS = [("train", "Train the models"), ("calibrate", "Run calibrate"),
+             ("install", "Install on this computer"), ("package", "Make the zip for other computers")]
+    marks6, buttons6, whys6 = {}, {}, {}
+    for r, (key, text) in enumerate(STEPS, start=1):
+        marks6[key] = ttk.Label(t6, text="", width=2, font=("Segoe UI", 13, "bold"))
+        marks6[key].grid(row=r, column=0, sticky="w", pady=3)
+        buttons6[key] = ttk.Button(t6, text=text, width=30, command=lambda k=key: run_step(k))
+        buttons6[key].grid(row=r, column=1, sticky="w", padx=(0, 10), pady=3)
+        whys6[key] = label(t6, "", wrap=620)
+        whys6[key].grid(row=r, column=2, sticky="w")
+    run_bar = ttk.Frame(t6)
+    run_bar.grid(row=len(STEPS) + 1, column=0, columnspan=3, sticky="we", pady=(12, 4))
+    stop_btn = ttk.Button(run_bar, text="Stop", command=lambda: stop_run())
+    stop_btn.pack(side="left")
+    stop_btn.state(["disabled"])
+    ttk.Button(run_bar, text="Check again", command=lambda: refresh_run()).pack(side="left", padx=6)
+    run_info = tk.StringVar()
+    ttk.Label(run_bar, textvariable=run_info, foreground="#555").pack(side="left", padx=10)
+    log_frame = ttk.Frame(t6)
+    log_frame.grid(row=len(STEPS) + 2, column=0, columnspan=3, sticky="nsew")
+    t6.rowconfigure(len(STEPS) + 2, weight=1)
+    t6.columnconfigure(2, weight=1)
+    log_box = tk.Text(log_frame, height=12, font=("Consolas", 10), wrap="word")
+    log_sb = ttk.Scrollbar(log_frame, orient="vertical", command=log_box.yview)
+    log_box.configure(yscrollcommand=log_sb.set)
+    log_box.pack(side="left", fill="both", expand=True)
+    log_sb.pack(side="right", fill="y")
+    log_box.tag_configure("shout", foreground="#b35900", font=("Consolas", 10, "bold"))
+    log_box.tag_configure("step", foreground="#1a5fb4", font=("Consolas", 10, "bold"))
+    log_box.tag_configure("bad", foreground="#c01c28", font=("Consolas", 10, "bold"))
+    run = {"proc": None, "status": {}, "cr": False, "logfile": None, "stopped": False}
 
-    def run_calibrate():
-        if not refresh_cal() or not save(quiet=True):
+    def window_settings():
+        """-> (name, settings merged with the defaults, work_dir absolute), or raises ValueError"""
+        name, cfg = collect()
+        full = _merge(DEFAULTS, cfg)
+        full["work_dir"] = str((REPO / cfg["work_dir"]).resolve())
+        return name, full
+
+    def refresh_run():
+        if run["proc"]:
             return
-        name = v["name"].get().strip()
-        path = REPO / f"{name}.json"
-        cal_box.delete("1.0", "end")
-        cal_btn.state(["disabled"])
-        busy(True)
-        q = queue.Queue()
+        try:
+            _, full = window_settings()
+            status = pipeline_status(full, st["opened"])
+        except (ValueError, OSError, SystemExit) as e:
+            for key, _ in STEPS:
+                marks6[key].config(text="–", foreground="#888")
+                buttons6[key].state(["disabled"])
+                whys6[key].config(text="")
+            whys6["train"].config(text=f"Not possible yet: {str(e).lstrip('⚠ ')}")
+            return
+        run["status"] = status
+        for key, _ in STEPS:
+            s6 = status[key]
+            marks6[key].config(text={"ok": "✓", "needed": "●", "blocked": "–"}[s6["state"]],
+                               foreground={"ok": "#2e7d32", "needed": "#b35900", "blocked": "#888"}[s6["state"]])
+            whys6[key].config(text=s6["why"])
+            # a step that's up to date can still be done again (e.g. install on a second project copy), except
+            # training, which would only repeat itself
+            usable = s6["state"] == "needed" or (s6["state"] == "ok" and key != "train")
+            buttons6[key].state(["!disabled"] if usable else ["disabled"])
 
-        class Out:
-            def write(self, text):
-                q.put(text)
-
-            def flush(self):
+    def log(text, tag=None):
+        """add process output to the log (a lone \\r, as in progress bars, overwrites the line)"""
+        for part in re.split(r"(\r\n|\r|\n)", text):
+            if part in ("\n", "\r\n"):
+                log_box.insert("end", "\n")
+                run["cr"] = False
+            elif part == "\r":
+                run["cr"] = True
+            elif part:
+                if run["cr"]:
+                    log_box.delete("end-1c linestart", "end-1c")
+                    run["cr"] = False
+                start = log_box.index("end-1c")
+                log_box.insert("end", part, tag or ())
+                if ">>>" in part:
+                    log_box.tag_add("shout", start, "end-1c")
+        log_box.see("end")
+        if run["logfile"]:
+            try:
+                with open(run["logfile"], "a", encoding="utf-8") as f:
+                    f.write(text.replace("\r\n", "\n"))
+            except OSError:
                 pass
 
-            def isatty(self):
-                return False
+    def run_step(key):
+        refresh_run()
+        s6 = run["status"].get(key)
+        if not s6 or s6["state"] == "blocked":
+            return
+        if not save(quiet=True):
+            return
+        name, full = window_settings()
+        work = Path(full["work_dir"])
+        steps = s6["steps"]
+        if key == "train" and s6.get("fresh"):
+            if not messagebox.askyesno(
+                    "Train", f"The work folder {work} has training results made with other settings "
+                             f"({s6['why'].split(': ', 1)[-1]}). They'll be moved into a folder named old-<date> "
+                             "inside it, and the models trained afresh.\n\n(To keep them side by side instead, "
+                             "choose a new work folder on tab 1.)\n\nGo ahead?"):
+                return
+            moved = move_old_results(work)
+            st["opened"] = None
+            log(f"Moved the old results to {moved}\n")
+        if any(a[0] == "install" for a in steps):
+            from .usfm import paratext_running
+            while paratext_running():
+                if not messagebox.askokcancel("Install", "Please close Paratext first (the plugin may have the "
+                                                         "models open), then click OK."):
+                    return
+        work.mkdir(parents=True, exist_ok=True)
+        run["logfile"] = work / "run_log.txt"
+        run["stopped"] = False
+        for b in buttons6.values():
+            b.state(["disabled"])
+        stop_btn.state(["!disabled"])
+        busy(True)
+        run_next(list(steps), f"{name}.json", key)
 
-        def work():
-            with contextlib.redirect_stdout(Out()):
-                try:
-                    from . import calibrate
-                    from .config import load_config
-                    cfg = load_config(path)
-                    calibrate.run(cfg)
-                    onnx = cfg.work / "onnx" / "punctuation.json"
-                    if onnx.exists():
-                        from .export import settings
-                        from .text import Marks
-                        onnx.write_text(json.dumps(settings(cfg, Marks(cfg)), ensure_ascii=False, indent=1),
-                                        encoding="utf-8")
-                        print(f"\nUpdated {onnx} with the new thresholds. For the plugin to use them:\n"
-                              f"  on this computer:     python -m punctuation install --config {name}.json\n"
-                              f"  for other computers:  python -m punctuation package --config {name}.json")
-                    else:
-                        print("\n(No exported models yet: 'export' will include these thresholds.)")
-                except BaseException as e:      # SystemExit from a missing file, etc.
-                    print(f"\nCalibrate failed: {e}")
+    def run_next(steps, conf, key, t_all=None):
+        import subprocess
+        import sys
+        import time
+        t_all = t_all or time.time()
+        if not steps or run["stopped"]:
+            busy(False)
+            stop_btn.state(["disabled"])
+            mins = (time.time() - t_all) / 60
+            run_info.set("Stopped." if run["stopped"] else f"Finished ({mins:.0f} min).")
+            refresh_run()
+            if not run["stopped"]:
+                after = run["status"].get(key, {})
+                if key == "install" and after.get("state") == "ok":
+                    log("Done. In Paratext: open the project, then Tools > Punctuation Helper "
+                        "(restart that window if it was open).\n", "step")
+                if key == "package" and after.get("state") == "ok":
+                    log("Done. Give the zip to each computer that will use the plugin: extract it and "
+                        "double-click Install.cmd.\n", "step")
+            return
+        args = steps[0] + ["--config", conf]
+        cmd = [sys.executable, "-u", "-m", "punctuation"] + args
+        log(f"\n=== python -m punctuation {' '.join(args)}   ({time.strftime('%H:%M')})\n", "step")
+        run_info.set(f"Running: {' '.join(steps[0])} ...")
+        env = dict(__import__("os").environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1")
+        try:
+            proc = subprocess.Popen(cmd, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except OSError as e:
+            log(f"Couldn't start it: {e}\n", "bad")
+            run_next([], conf, key, t_all)
+            return
+        run["proc"] = proc
+        q = queue.Queue()
+
+        def reader():
+            import codecs
+            dec = codecs.getincrementaldecoder("utf-8")(errors="replace")
+            while True:
+                chunk = proc.stdout.read1(4096) if hasattr(proc.stdout, "read1") else proc.stdout.read(1)
+                if not chunk:
+                    break
+                q.put(dec.decode(chunk))
+            q.put(dec.decode(b"", final=True))
             q.put(None)
 
+        threading.Thread(target=reader, daemon=True).start()
+        t0 = time.time()
+
         def poll():
-            done = False
+            finished = False
+            text = []
             while not q.empty():
-                text = q.get()
-                if text is None:
-                    done = True
+                item = q.get()
+                if item is None:
+                    finished = True
                     break
-                cal_box.insert("end", text)
-            if not done:
-                root.after(100, poll)
+                text.append(item)
+            if text:
+                log("".join(text))
+            if not finished:
+                run_info.set(f"Running: {' '.join(steps[0])} ({(time.time() - t0) / 60:.0f} min)")
+                root.after(200, poll)
                 return
-            for i, line in enumerate(cal_box.get("1.0", "end").split("\n"), start=1):
-                if ">>>" in line:
-                    cal_box.tag_add("shout", f"{i}.0", f"{i}.end")
-            cal_box.see("end")
-            busy(False)
-            refresh_cal()
-            v["status"].set(f"Saved {name}.json and ran calibrate")
+            code = proc.wait()
+            run["proc"] = None
+            if code != 0 and not run["stopped"]:
+                log(f"\nStopped: this step failed (exit code {code}; see the messages above).\n", "bad")
+                run_next([], conf, key, t_all)
+                return
+            run_next(steps[1:], conf, key, t_all)
 
-        threading.Thread(target=work, daemon=True).start()
-        root.after(100, poll)
+        root.after(200, poll)
 
-    nb.bind("<<NotebookTabChanged>>", lambda e: refresh_cal() if nb.index("current") == 4 else None)
+    def stop_run():
+        if run["proc"] and messagebox.askyesno("Stop", "Stop it now? Training can carry on later: the "
+                                                       "cross-validation folds that finished are kept."):
+            run["stopped"] = True
+            run["proc"].terminate()
+            log("\nStopped.\n", "bad")
+
+    def on_close():
+        if run["proc"]:
+            if not messagebox.askyesno("Close", "Something is still running. Stop it and close?"):
+                return
+            run["stopped"] = True
+            run["proc"].terminate()
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", on_close)
+    nb.bind("<<NotebookTabChanged>>", lambda e: refresh_run() if nb.index("current") == 5 else None)
 
     def busy(on):
         """wait cursor while something runs in the background (nested calls are counted)"""
@@ -773,7 +1025,7 @@ def run(config=None):
     bar = ttk.Frame(root, padding=(8, 0, 8, 8))
     bar.pack(fill="x")
     ttk.Label(bar, textvariable=v["status"], foreground="#555").pack(side="left")
-    ttk.Button(bar, text="Close", command=root.destroy).pack(side="right")
+    ttk.Button(bar, text="Close", command=lambda: on_close()).pack(side="right")
     ttk.Button(bar, text="Save", command=lambda: save()).pack(side="right", padx=6)
 
     # ---- loading -------------------------------------------------------------------------------------
@@ -987,9 +1239,9 @@ def run(config=None):
         st["loaded"], st["loaded_path"] = cfg, path
         v["status"].set(f"Saved {path.name} and {script.name}")
         if not quiet:
-            messagebox.showinfo("Saved", f"Saved\n  {path}\n  {script}\n\nTo train, run this in the VS Code "
-                                         f"terminal (in the PunctuationHelperForParatext folder):\n\n"
-                                         f"  .\\{script.name}")
+            messagebox.showinfo("Saved", f"Saved\n  {path}\n  {script}\n\nTo train the models, use tab 6 "
+                                         f"('Train and install'), or run this in the VS Code terminal (in the "
+                                         f"PunctuationHelperForParatext folder):\n\n  .\\{script.name}")
         return True
 
     # ---- start ---------------------------------------------------------------------------------------

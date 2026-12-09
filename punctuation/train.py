@@ -11,7 +11,7 @@ import json
 import torch
 
 from . import model as M
-from .config import book_entries, fingerprint_file, training_fingerprint
+from .config import book_entries, final_fingerprint, fingerprint_file, training_fingerprint
 from .text import Marks, chapter_items, comma_input
 from .usfm import Project, chapter_spans
 
@@ -69,6 +69,8 @@ def run(cfg, task, mode, folds=None, max_steps=None):
         out.mkdir(parents=True, exist_ok=True)
         model.save_pretrained(out)
         tok.save_pretrained(out)
+        (out / "train_settings.json").write_text(json.dumps(final_fingerprint(cfg), ensure_ascii=False, indent=1),
+                                                 encoding="utf-8")
         print(f"saved {out}")
         return
     ev = collect(cfg, book_entries(cfg["evaluate"])) if cfg["evaluate"] else data
@@ -77,10 +79,14 @@ def run(cfg, task, mode, folds=None, max_steps=None):
     warning = evaluate_warning(data, ev)
     if warning:
         print(warning, flush=True)
-    # record the settings these cv results come from (the setup window checks them before re-running calibrate)
+    # record the settings these cv results come from, and which tasks' cv runs finished (the setup window
+    # uses this to tell whether retraining or only calibrate is needed)
     fp = fingerprint_file(cfg)
     fp.parent.mkdir(parents=True, exist_ok=True)
-    fp.write_text(json.dumps(training_fingerprint(cfg), ensure_ascii=False, indent=1), encoding="utf-8")
+    now = training_fingerprint(cfg)
+    rec = json.loads(fp.read_text(encoding="utf-8")) if fp.exists() else {}
+    done = [t for t in rec.get("done", []) if t != task] if rec.get("settings") == now else []
+    fp.write_text(json.dumps({"settings": now, "done": done}, ensure_ascii=False, indent=1), encoding="utf-8")
     chapters = sorted(ev)
     nf = tp["folds"]
     fold_of = {c: i % nf for i, c in enumerate(chapters)}
@@ -122,4 +128,6 @@ def run(cfg, task, mode, folds=None, max_steps=None):
             torch.cuda.empty_cache()
             log_mem = torch.cuda.memory_allocated() / 2**20
             print(f"  GPU memory still allocated after fold {fo}: {log_mem:.0f} MB", flush=True)
+    fp.write_text(json.dumps({"settings": now, "done": sorted(set(done) | ({task} if folds is None else set()))}, ensure_ascii=False, indent=1),
+                  encoding="utf-8")
     print(f"-> {path}")

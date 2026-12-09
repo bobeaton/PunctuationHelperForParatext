@@ -215,21 +215,75 @@ def test_setup_training_script():
     assert s.index("calibrate") < s.index("--task sentence --mode final")
 
 
-def test_setup_calibrate_check(tmp_path):
-    from punctuation.config import training_fingerprint, _merge, DEFAULTS
-    from punctuation.setup_ui import calibrate_check
-    opened = {"project": "C:/P/ABC", "training": {"MAT": "all", "MRK": "all", "LUK": "all"}, "work_dir": "w"}
-    now = dict(opened, project="C:\P\ABC\\", training="MAT-LUK", precision={"certain": 0.9, "review": 0.5})
-    ok, msg = calibrate_check(now, tmp_path, opened, "abc")
-    assert not ok and "train-abc.ps1" in msg                       # no cv results yet
-    for t in ("sentence", "comma"):
-        (tmp_path / f"cv_{t}.csv").write_text("x")
-    assert calibrate_check(now, tmp_path, opened)[0]                # only a calibrate setting changed
-    ok, msg = calibrate_check(dict(now, training="MAT-JHN"), tmp_path, opened)
-    assert not ok and "training books" in msg
-    assert not calibrate_check(now, tmp_path, None)[0]              # can't tell what the cv runs used
-    # what the cv runs recorded wins over the file as opened
-    (tmp_path / "cv_settings.json").write_text(json.dumps(training_fingerprint(_merge(DEFAULTS, dict(now, training="MAT-JHN")))))
-    assert calibrate_check(dict(now, training="MAT MRK LUK JHN"), tmp_path, opened)[0]
-    ok, msg = calibrate_check(now, tmp_path, opened)
-    assert not ok and "the cv runs" in msg
+def test_setup_pipeline_status(tmp_path):
+    import os
+    import shutil
+    import time
+    from punctuation.config import (DEFAULTS, _merge, calibration_settings, final_fingerprint, plugin_settings,
+                                    training_fingerprint)
+    from punctuation.setup_ui import MODEL_FILES, TASKS, move_old_results, pipeline_status
+    work, proj = tmp_path / "work", tmp_path / "ABC"
+    cfg = _merge(DEFAULTS, {"project": str(proj), "training": "MAT-LUK", "work_dir": str(work)})
+
+    def states(c=cfg, opened=None):
+        st = pipeline_status(c, opened)
+        return {k: v["state"] for k, v in st.items()}, st
+
+    s, st = states()
+    assert s == {"train": "needed", "calibrate": "blocked", "install": "blocked", "package": "blocked"}
+    assert len(st["train"]["steps"]) == 5 and not st["train"]["fresh"]
+    # cross-validation done (recorded), no final models yet
+    work.mkdir()
+    for t in TASKS:
+        (work / f"cv_{t}.csv").write_text("x")
+    (work / "cv_settings.json").write_text(json.dumps({"settings": training_fingerprint(cfg), "done": ["sentence"]}))
+    assert "didn't finish" in pipeline_status(cfg)["train"]["why"]
+    (work / "cv_settings.json").write_text(json.dumps({"settings": training_fingerprint(cfg), "done": list(TASKS)}))
+    s, st = states()
+    assert st["train"]["steps"] == [["train", "--task", t, "--mode", "final"] for t in TASKS]
+    assert s["calibrate"] == "needed"
+    # everything done
+    for t in TASKS:
+        (work / "models" / t).mkdir(parents=True)
+        (work / "models" / t / "config.json").write_text("{}")
+        (work / "models" / t / "train_settings.json").write_text(json.dumps(final_fingerprint(cfg)))
+    (work / "calibration.json").write_text("{}")
+    (work / "calibration_settings.json").write_text(json.dumps(calibration_settings(cfg)))
+    s, st = states()
+    assert s["install"] == "needed" and st["install"]["steps"] == [["export"], ["install"]]
+    later = time.time() + 10
+    for f in MODEL_FILES:
+        (work / "onnx" / f).parent.mkdir(parents=True, exist_ok=True)
+        (work / "onnx" / f).write_text("m")
+        os.utime(work / "onnx" / f, (later, later))
+    (work / "onnx" / "punctuation.json").write_text(json.dumps(plugin_settings(cfg)))
+    os.utime(work / "onnx" / "punctuation.json", (later, later))
+    assert states()[0] == {"train": "ok", "calibrate": "ok", "install": "needed", "package": "needed"}
+    for f in MODEL_FILES:
+        (proj / "local" / "PunctuationHelper" / f).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(work / "onnx" / f, proj / "local" / "PunctuationHelper" / f)
+    z = work / "PunctuationHelper-ABC.zip"
+    z.write_text("z")
+    os.utime(z, (later + 3600, later + 3600))
+    assert set(states()[0].values()) == {"ok"}
+    # a calibrate setting changed: calibrate, then install and package again
+    s, st = states(_merge(cfg, {"precision": {"certain": 0.9}}))
+    assert s == {"train": "ok", "calibrate": "needed", "install": "blocked", "package": "blocked"}
+    assert "precision" in st["calibrate"]["why"]
+    # a rule changed: only punctuation.json is exported again
+    s, st = states(_merge(cfg, {"rules": [{"type": "comma_after", "words": ["x"]}]}))
+    assert s["install"] == "needed" and st["install"]["steps"] == [["export", "--settings-only"], ["install"]]
+    # the training books changed: train afresh (the old cv results are moved away first)
+    s, st = states(_merge(cfg, {"training": "MAT-JHN"}))
+    assert s["train"] == "needed" and st["train"]["fresh"] and len(st["train"]["steps"]) == 5
+    assert "training books" in st["train"]["why"] and s["install"] == "blocked"
+    # a work folder from before the steps recorded their settings: compared with the file as opened
+    (work / "cv_settings.json").unlink()
+    for t in TASKS:
+        (work / "models" / t / "train_settings.json").unlink()
+    (work / "calibration_settings.json").unlink()
+    assert set(states(opened={"project": str(proj), "training": "MAT MRK LUK"})[0].values()) == {"ok"}
+    assert states(opened={"project": str(proj), "training": "MAT"})[0]["train"] == "needed"
+    moved = move_old_results(work)
+    assert (moved / "cv_comma.csv").exists() and not (work / "cv_comma.csv").exists()
+    assert (work / "models" / "comma" / "config.json").exists()
